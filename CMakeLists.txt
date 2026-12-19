@@ -12,3 +12,10 @@ if(CONFIG_CHIPCELL_ETHERNET)
     idf_component_get_property(eth_lib esp_eth COMPONENT_LIB)
     target_compile_definitions(${eth_lib} PRIVATE esp_rom_delay_us=chipcell_eth_delay_us)
 endif()
+
+if(CONFIG_CHIPCELL_IP)
+    idf_component_get_property(lwip_lib lwip COMPONENT_LIB)
+    target_compile_definitions(${lwip_lib} PRIVATE ESP_IDF_LWIP_HOOK_FILENAME=\"${CMAKE_CURRENT_SOURCE_DIR}/main/ip_filter.h\")
+    target_compile_definitions(${lwip_lib} PRIVATE IP_NAPT_MAX=32 IP_PORTMAP_MAX=1
+        IP_NAPT_TIMEOUT_MS_UDP=30000 IP_NAPT_TIMEOUT_MS_ICMP=10000)
+endif()

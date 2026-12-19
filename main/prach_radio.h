@@ -153,6 +153,13 @@ static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
         ra.sr_expired++;
         ra.sr_until = 0;
     }
+#ifdef CONFIG_CHIPCELL_IP
+    // Registered DRB1: listen in phases 3 and 7. Phase 11 belongs to
+    // access, phase 15 to SIB2. Never overwrite a response or retry.
+    if (ra.refresh && !ra.msg3_due && !ra.pending && !ra.ul_due &&
+        rar_opportunity(h) && grant_half(h) == h && h + 5 < halves)
+        return SF7_SR;
+#endif
     // Sample alternate SR occasions, never the SIB2 staging window.
     // SF1 in h+1 grants SF7 in h+2, PHICH follows in h+3.
     return ra.sr_until && rar_opportunity(h) && grant_half(h) + 5 < halves ? SF7_SR : SF7_NONE;
@@ -287,6 +294,12 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
         ra.phich_max = used;
     ra.phich_late += !ready;
     if (connected) {
+        unsigned grant_limit = SETUP_GRANTS;
+#ifdef CONFIG_CHIPCELL_IP
+        // 376 grants for a 1500-byte SDU, plus room for MAC CEs.
+        if (ra.refresh)
+            grant_limit = 512;
+#endif
         ra.ul_ack += ack;
         ra.ul_nack += !ack;
         if (!ack) {
@@ -305,7 +318,7 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
                 ra.status_due = due;
             else
                 ra.deadlines++;
-        } else if ((decision & 2) && ra.session_blocks < SETUP_GRANTS)
+        } else if ((decision & 2) && ra.session_blocks < grant_limit)
             ra.pending = true;
         else
             ra.stopped++;
@@ -313,8 +326,10 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
     }
     ra.phich_ack += ack;
     ra.phich_nack += !ack;
-    if (ack && (decision & 2))
+    if (ack && (decision & 2)) {
+        ra.refresh = 0;
         ra.setup_due = h + 1;
+    }
 }
 
 // SF4 takes the same bank as the SF3 preamble. Reserve this one
@@ -394,6 +409,11 @@ static bool ra_finish(bool rf)
            cell.blocks, cell.cycles);
     printf("LINK direct=%u refresh=%u skipped=%u active=%u\n", ra.direct, ra.advances, ra.ta_skip,
            cell.ctx.stage == EPS_REGISTERED);
+#ifdef CONFIG_CHIPCELL_IP
+    printf("DRB up=%u down=%u tx_blocks=%u deferred=%u bytes_up=%u bytes_down=%u gaps=%u dup=%u invalid=%u drops=%u\n",
+           drb_stats.up, drb_stats.down, ra.data_played, ra.data_deferred, drb_stats.bytes_up,
+           drb_stats.bytes_down, drb_stats.gaps, drb_stats.duplicates, drb_stats.invalid, drb_stats.dropped);
+#endif
     reset_link();
     printf("MSG3 rf=%u captures=%u missed=%u analyzed=%u dmrs=%u crc=%u requests=%u max_iter=%u "
            "collect_max_cycles=%u dsp_max_cycles=%u last_half=%u last_cause=%u\n",
@@ -425,7 +445,7 @@ static bool ra_finish(bool rf)
            ra.overflow, ra.status_played, ra.complete_count, ra.attach_count, ra.nas_size);
     if (ra.ul_captures != ra.ul_decoded ||
         (!rf && (!ra.grants || !ra.status_played || ra.sr_missed || ra.ul_missed ||
-                 ra.grants != ra.sr_windows + ra.repeat_grants + ra.direct ||
+                 ra.grants != ra.sr_hits + ra.sr_forced + ra.repeat_grants + ra.direct ||
                  ra.ul_captures != ra.grants + ra.retries || ra.ul_ack + ra.ul_nack != ra.ul_captures ||
                  ra.ul_ack != ra.ul_crc + ra.ul_forced)))
         return false;

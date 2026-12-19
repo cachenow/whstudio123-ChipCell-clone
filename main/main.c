@@ -10,6 +10,7 @@
 #include "startup.h"
 #include "ethernet.h"
 #include "eps.h"
+#include "gateway.h"
 
 static bool clock_ok(void)
 {
@@ -56,6 +57,10 @@ static const char *run(void)
         return "timing_failed";
 #ifdef CONFIG_CHIPCELL_SHIELDED_TX
     if (path == BOOT_TX) {
+#ifdef CONFIG_CHIPCELL_IP
+        if (!gateway_init())
+            return "gateway_failed";
+#endif
         puts("ChipCell phase=broadcast");
 #ifdef CONFIG_CHIPCELL_RAR
         printf("EPS vectors=%u\n", eps_prepare());
@@ -63,6 +68,9 @@ static const char *run(void)
         bool sent = replay(true, CONFIG_CHIPCELL_LAB_SECONDS * 200u);
 #ifdef CONFIG_CHIPCELL_RAR
         eps_close();
+#endif
+#ifdef CONFIG_CHIPCELL_IP
+        gateway_report();
 #endif
         return sent ? "tx_complete" : "tx_failed";
     }
@@ -82,9 +90,17 @@ void app_main(void)
 {
 #ifdef CONFIG_CHIPCELL_ETHERNET
     esp_err_t err = ethernet_start();
-    if (err != ESP_OK)
+    if (err != ESP_OK) {
         printf("ETH init_failed=%s\n", esp_err_to_name(err));
+#ifdef CONFIG_CHIPCELL_IP
+        return;
 #endif
-    if (xTaskCreatePinnedToCore(radio_task, "chipcell", 8192, NULL, 8, NULL, 1) != pdPASS)
+    }
+#endif
+    // The IDF heap can place a task stack in slow LP RAM. Reserve both
+    // timing-critical stacks in HP SRAM independently of heap pressure.
+    static StaticTask_t task;
+    static StackType_t stack[6144] __attribute__((aligned(16)));
+    if (!xTaskCreateStaticPinnedToCore(radio_task, "chipcell", sizeof stack, NULL, 8, stack, &task, 1))
         puts("ChipCell state=no_task_memory rf=off");
 }

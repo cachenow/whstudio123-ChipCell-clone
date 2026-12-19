@@ -60,6 +60,9 @@ typedef struct {
     unsigned status_due, status_ready, status_played, ul_last, complete_count, attach_count, nas_size;
     bool dl_ndi;
     unsigned ta_ready, ta_skip;
+#ifdef CONFIG_CHIPCELL_IP
+    unsigned data_due, data_ready, data_played, data_deferred;
+#endif
     unsigned dl_due, refresh, advances, direct;
     unsigned gaps, duplicates, invalid, overflow;
     connection_rx rx;
@@ -112,6 +115,19 @@ static void process_ul(unsigned half)
     msg3_result r = pusch_receive(&capture.msg3, tx_hz(), rv[round], ra.history);
     ra.ul_decoded++;
     ra.ul_crc += r.crc_ok;
+#ifdef CONFIG_CHIPCELL_IP
+    if (cell.ctx.stage == EPS_REGISTERED) {
+        first_ul m;
+        bool more = r.crc_ok && first_ul_parse(r.mac, &m) && drb_receive(&m, r.mac);
+        __atomic_store_n(&ra.feedback, (half << 3) | (more ? 2u : 0u) | r.crc_ok, __ATOMIC_RELEASE);
+        unsigned cycles = esp_cpu_get_cycle_count() - start;
+        if (cycles > ra.ul_max)
+            ra.ul_max = cycles;
+        drb_deliver();
+        __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
+        return;
+    }
+#endif
     enum segment_result result = SEG_INVALID;
     if (r.crc_ok) {
         first_ul m;
@@ -125,7 +141,7 @@ static void process_ul(unsigned half)
             ra.ul_srb2 += m.lcid == 2;
             ra.ul_first += m.first_amd && m.lcid == 1;
             setup_complete c;
-            if (ra.rx.raw && !ra.rx.lcid && m.lcid)
+            if (ra.rx.raw && !ra.rx.lcid && m.lcid && m.lcid <= 2)
                 ra.rx.sn = cell.ack[m.lcid - 1];
             result = connection_push(&ra.rx, &m, r.mac, &c);
             ra.gaps += result == SEG_GAP;
@@ -269,6 +285,15 @@ static void render_task(void *unused)
             continue;
 #ifdef CONFIG_CHIPCELL_PRACH
 #ifdef CONFIG_CHIPCELL_RAR
+#ifdef CONFIG_CHIPCELL_IP
+        if (request & DRB_JOB) {
+            uint8_t mac[18];
+            if (drb_fragment(mac) && dcch_render(&capture.rar, mac))
+                ra.data_ready = request & ~DRB_JOB;
+            __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
+            continue;
+        }
+#endif
         if (request & (1u << 27)) {
             const uint8_t ta[18] = {0x3d, 31, 31};
             if (dcch_render(&capture.rar, ta))
@@ -308,7 +333,11 @@ static void render_task(void *unused)
 
 static bool start_renderer(void)
 {
-    if (!renderer && xTaskCreatePinnedToCore(render_task, "pbch", 6144, NULL, 7, &renderer, 0) != pdPASS)
+    static StaticTask_t task;
+    static StackType_t stack[4096] __attribute__((aligned(16)));
+    if (!renderer)
+        renderer = xTaskCreateStaticPinnedToCore(render_task, "pbch", sizeof stack, NULL, 7, stack, &task, 0);
+    if (!renderer)
         return false;
     render_max = 0;
     __atomic_store_n(&published, 0, __ATOMIC_RELEASE);

@@ -51,4 +51,15 @@ menu "ChipCell"
             connection request. Schedule 56-bit uplink blocks, combine
             retransmissions and reassemble one initial SRB1 message.
             EPS requires a provisioned test subscriber in NVS.
+
+    config CHIPCELL_IP
+        bool "Single-user IPv4 bearer and Ethernet NAPT"
+        depends on CHIPCELL_RAR && CHIPCELL_ETHERNET && LWIP_IPV4 && LWIP_ICMP && MBEDTLS_HARDWARE_AES
+        select LWIP_IP_FORWARD
+        select LWIP_IPV4_NAPT
+        default y
+        help
+            Enable DRB1 after protected registration. Reserve 172.16.0.0/30
+            for LTE. Use a dedicated isolated Ethernet uplink with DHCP.
+            This does not enable RF transmission.
 endmenu

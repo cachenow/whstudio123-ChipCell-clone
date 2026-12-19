@@ -105,9 +105,11 @@ enum segment_result connection_push(connection_rx *r, const first_ul *m, const u
                                     setup_complete *out)
 {
     *out = (setup_complete){0};
-    if (!m->srb_bytes)
+    if (m->lcid > 2)
+        return SEG_INVALID;
+    if (!m->sdu_bytes)
         return SEG_MORE;
-    if (m->srb_bytes < 2 || m->srb_bytes > 6 || m->offset > 7 - m->srb_bytes)
+    if (m->sdu_bytes < 2 || m->sdu_bytes > 6 || m->offset > 7 - m->sdu_bytes)
         return SEG_INVALID;
     const uint8_t *p = mac + m->offset;
     if (r->raw && !(p[0] & 128))
@@ -116,7 +118,7 @@ enum segment_result connection_push(connection_rx *r, const first_ul *m, const u
         return SEG_INVALID;
     r->lcid = m->lcid;
     // AMD PDU, no resegmentation or length indicators. Poll is independent of FI.
-    if (m->srb_bytes < 3 || (p[0] & 0xc4) != 0x80)
+    if (m->sdu_bytes < 3 || (p[0] & 0xc4) != 0x80)
         return SEG_INVALID;
     unsigned sn = ((p[0] & 3) << 8) | p[1];
     if (sn < r->sn)
@@ -125,7 +127,7 @@ enum segment_result connection_push(connection_rx *r, const first_ul *m, const u
         return SEG_GAP;
     if (!!(p[0] & 16) != !!r->bytes)
         return SEG_INVALID;
-    unsigned n = m->srb_bytes - 2;
+    unsigned n = m->sdu_bytes - 2;
     if (n > sizeof r->data - r->bytes)
         return SEG_LIMIT;
     memcpy(r->data + r->bytes, p + 2, n);

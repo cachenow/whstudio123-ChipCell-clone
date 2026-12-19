@@ -105,6 +105,9 @@ bool replay(bool rf, unsigned halves)
 #ifdef CONFIG_CHIPCELL_RAR
     memset(rar_statuses, 0, sizeof rar_statuses);
     cell = (exchange){0};
+#ifdef CONFIG_CHIPCELL_IP
+    drb_stats = (bearer_stats){0};
+#endif
     rar_tx_init();
     ra.rehearse = !rf;
 #endif
@@ -184,13 +187,38 @@ bool replay(bool rf, unsigned halves)
             }
             bool status = ra.status_due && ra.status_due == h;
             bool dcch = ra.dl_due && ra.dl_due == h;
-            // Refresh timing every 800 ms. Keep listening for a new PRACH
-            // outside that SF4; a replacement Msg3 cancels this timer.
-            if (kind == SF7_MSG3)
-                ra.refresh = 0;
+            // A decoded replacement Msg3 cancels the old session in
+            // feedback_after_sf9. An empty receive window must not do so.
+#ifdef CONFIG_CHIPCELL_IP
+            // Preserve one odd frame for PRACH every 80 ms (phase 10).
+            // SF4 and SF7 share the capture union. Only render when the
+            // preceding SF7 is free, including non-adaptive HARQ retries.
+            if (ra.refresh && h % HALF_COUNT != 10)
+                listen = false;
+            if (ra.refresh && h % 4 == 1 && h % HALF_COUNT != 9 && h + 1 < halves &&
+                ra.refresh != h + 1 && kind == SF7_NONE && !ra.msg3_due &&
+                !__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE) && drb_pending()) {
+                __atomic_store_n(&ra.busy, 1, __ATOMIC_RELEASE);
+                if (xTaskNotify(renderer, DRB_JOB | (h + 1), eSetValueWithoutOverwrite) == pdPASS)
+                    ra.data_due = h + 1;
+                else
+                    __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
+            }
+            bool data = ra.data_due && ra.data_due == h;
+            if (data) {
+                ra.data_due = 0;
+                if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE) || ra.data_ready != h) {
+                    ra.data_deferred++;
+                    data = false;
+                }
+            }
+#else
+            const bool data = false;
+#endif
             // Prepare the TA on the worker one half-frame early. The last
             // PRACH job has retired and the next SF3 is reserved for TA.
-            if (ra.refresh == h + 1 && !ra.msg3_due && !ra.dl_due && !ra.setup_due && !ra.sr_until &&
+            if (ra.refresh == h + 1 && kind == SF7_NONE && !ra.msg3_due && !ra.dl_due &&
+                !ra.setup_due && !ra.sr_until &&
                 !__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE)) {
                 __atomic_store_n(&ra.busy, 1, __ATOMIC_RELEASE);
                 if (xTaskNotify(renderer, (1u << 27) | ra.refresh, eSetValueWithoutOverwrite) != pdPASS)
@@ -199,14 +227,14 @@ bool replay(bool rf, unsigned halves)
             bool refresh = ra.refresh && h == ra.refresh;
             if (refresh) {
                 ra.refresh = h + 160;
-                if (ra.msg3_due || ra.setup_due || ra.dl_due || ra.status_due || ra.pending || ra.ul_due ||
+                if (ra.msg3_due || ra.setup_due || ra.dl_due || ra.status_due ||
                     __atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE) || ra.ta_ready != h) {
                     refresh = false;
                     ra.ta_skip++;
                 }
             }
-            bool occupied = refresh || ra.dl_due || ra.sr_until || ra.ul_due || ra.pending || ra.status_due ||
-                            kind == SF7_SR || kind == SF7_UL;
+            bool occupied = data || refresh || ra.dl_due || ra.sr_until || ra.ul_due || ra.pending ||
+                            ra.status_due || kind == SF7_SR || kind == SF7_UL;
             bool setup = ra.setup_due && ra.setup_due == h;
             bool feedback = false;
             if (setup || occupied)
@@ -255,7 +283,7 @@ bool replay(bool rf, unsigned halves)
                 }
                 feedback = ra.msg3_captures + ra.ul_captures != captures && h + 1 < halves;
             }
-            if (refresh) {
+            if (refresh || data) {
                 ra.setup_guard = h + 1;
                 if (dcch_stage(&p, &capture.rar, !ra.dl_ndi, at + S31_CPU_US(3788))) {
                     ra.dl_ndi = !ra.dl_ndi;
@@ -263,7 +291,12 @@ bool replay(bool rf, unsigned halves)
                     resume = h + 1 < halves;
                 } else {
                     restore_tail(&p, h);
-                    ra.ta_skip++;
+#ifdef CONFIG_CHIPCELL_IP
+                    if (data)
+                        ra.data_deferred++;
+                    else
+#endif
+                        ra.ta_skip++;
                 }
             } else if (dcch) {
                 ra.dl_due = 0;
@@ -286,7 +319,12 @@ bool replay(bool rf, unsigned halves)
                     ra.pending = true;
                     ra.direct++;
                 } else if (cell.ctx.stage == EPS_REGISTERED) {
+#ifdef CONFIG_CHIPCELL_IP
+                    // Phase 2 follows a grant-free SF7, even at saturation.
+                    ra.refresh = h + 160 - ((h - 2) % HALF_COUNT);
+#else
                     ra.refresh = h + 160;
+#endif
                 }
             } else if ((setup || status) ? stage_setup(&p, h, at, status)
                                          : (!occupied && stage_response(&p, h, at))) {
@@ -339,6 +377,12 @@ bool replay(bool rf, unsigned halves)
 #ifdef CONFIG_CHIPCELL_RAR
             if (feedback)
                 feedback_after_sf9(&p, h, kind == SF7_UL, halves);
+#ifdef CONFIG_CHIPCELL_IP
+            if (data && tail_points == RAR_POINTS) {
+                drb_commit();
+                ra.data_played++;
+            }
+#endif
             if (refresh && tail_points == RAR_POINTS)
                 ra.advances++;
             else if ((status || dcch) && tail_points == RAR_POINTS)
@@ -347,7 +391,7 @@ bool replay(bool rf, unsigned halves)
                 ra.setup_played++;
                 ra.dl_ndi = false;
                 ra.sr_until = h + 16; // Msg4 configures at most eight SR attempts, 10 ms apart.
-            } else if (tail_points == RAR_POINTS) {
+            } else if (!data && tail_points == RAR_POINTS) {
                 record_response(h, RAR_PLAYED);
                 ra.played++;
                 ra.msg3_due = h + 2;

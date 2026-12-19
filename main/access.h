@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // CPU0 owns the exchange. CPU1 waits for publication before scheduling
 // another SF4 or opening a new receive window. No crypto before PHICH.
+#ifdef CONFIG_CHIPCELL_IP
+#include "bearer.h"
+#define DRB_JOB (1u << 26)
+#endif
 #define EPS_JOB (1u << 28)
 typedef struct {
     eps_context ctx;
@@ -13,6 +17,9 @@ static exchange cell;
 
 static void reset_link(void)
 {
+#ifdef CONFIG_CHIPCELL_IP
+    drb_stop();
+#endif
     eps_wipe(&cell.ctx, sizeof cell.ctx);
     eps_wipe(&cell.down, sizeof cell.down);
     cell.offset = cell.sn = cell.length = cell.last_lcid = cell.ack[0] = cell.ack[1] = 0;
@@ -77,6 +84,10 @@ static void advance_link(void)
         cell.as_ok += cell.ctx.stage == EPS_RECONFIG;
         cell.recfg += cell.ctx.stage == EPS_ACCEPT;
         cell.registered += cell.ctx.stage == EPS_REGISTERED;
+#ifdef CONFIG_CHIPCELL_IP
+        if (cell.ctx.stage == EPS_REGISTERED)
+            drb_start(cell.ctx.keys.up_enc);
+#endif
     }
     if (cell.offset < cell.down.len) {
         uint8_t mac[18] = {0};

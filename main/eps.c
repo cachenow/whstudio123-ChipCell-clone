@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "eps.h"
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
+#ifdef CONFIG_CHIPCELL_IP
+#include "gateway.h"
+#endif
 #include "eps_crypto.h"
 #include <string.h>
 
@@ -243,6 +249,17 @@ static bool send_nas(eps_context *c, eps_packet *out)
                                 'b', 'y',  'l',  't',    'e',  5, 1, 172,  16,   0,   2};
         memcpy(nas + 6, body, sizeof body);
         n = 6 + sizeof body;
+#ifdef CONFIG_CHIPCELL_IP
+        // PCO, IPv4 DNS server address (0x000d), network byte order.
+        uint32_t dns = gateway_dns();
+        if (dns) {
+            const uint8_t pco[] = {0x27, 8, 0x80, 0, 13, 4};
+            memcpy(nas + n, pco, sizeof pco);
+            memcpy(nas + n + sizeof pco, &dns, 4);
+            n += 10;
+            nas[6 + 12] += 10;
+        }
+#endif
         if (!cipher(c->keys.enc, 1, 0, true, nas + 6, n - 6))
             return false;
     }

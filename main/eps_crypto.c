@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "sdkconfig.h"
 #include "eps_crypto.h"
 #include "psa/crypto.h"
+#ifdef CONFIG_CHIPCELL_IP
+#include "aes/esp_aes.h"
+#include "eps.h"
+#endif
 
 static bool run(const uint8_t *key, const uint8_t *in, unsigned n, uint8_t *out, psa_algorithm_t alg)
 {
@@ -29,3 +34,18 @@ bool eps_mac(const uint8_t *key, const uint8_t *in, unsigned n, uint8_t *out, bo
 {
     return run(key, in, n, out, kdf ? PSA_ALG_HMAC(PSA_ALG_SHA_256) : PSA_ALG_CMAC);
 }
+
+#ifdef CONFIG_CHIPCELL_IP
+bool eps_ctr(const uint8_t *key, uint8_t ctr[16], uint8_t *data, unsigned len)
+{
+    esp_aes_context ctx;
+    esp_aes_init(&ctx);
+    size_t offset = 0;
+    uint8_t block[16] = {0};
+    bool ok = !esp_aes_setkey(&ctx, key, 128) &&
+              !esp_aes_crypt_ctr(&ctx, len, &offset, ctr, block, data, data);
+    esp_aes_free(&ctx);
+    eps_wipe(block, sizeof block);
+    return ok;
+}
+#endif
