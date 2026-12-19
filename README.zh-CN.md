@@ -1,0 +1,55 @@
+# ChipCell
+
+**One chip. One cell.** · [English](README.md)
+
+一颗 Wi-Fi 芯片能完成多少 LTE 基站的工作？
+
+ChipCell 在 ESP32-S31 上接收 LTE 参考小区、估计频偏，在屏蔽实验模式下生成 5 MHz LTE TDD 广播。CPU0 准备下一帧的 PBCH，CPU1 负责 IQ 装载和定时播放。波形存放在板上 Flash，运行时无需外接 SDR 或电脑传输 IQ。
+
+**当前实现到下行广播。** 第一个联网目标是一部手机经 LTE 和板载网口打开一个小网页。以太网已接入 ESP-IDF 的 DHCP 客户端。网口获得的 IPv4 地址属于 S31，手机注册、数据承载和 IP 转发仍待实现。
+
+## 编译
+
+需要 ESP32-S31、16 MiB Flash 和 40 MHz 参考时钟。网口配置针对 Function-CoreBoard-1 的 YT8531。其他板型请先在 menuconfig 的 ChipCell 菜单关闭以太网。本项目使用芯片专用 PHY 接口，建议使用下方验证过的 ESP-IDF 提交。
+
+以下命令从 ChipCell 仓库根目录执行。Linux 主机需先安装 ESP-IDF 构建依赖。已有对应 SDK 和工具链时可跳过第一段。
+
+```sh
+git clone --no-checkout https://github.com/espressif/esp-idf.git ../chipcell-idf
+git -C ../chipcell-idf checkout --detach 624ded6069c4399e190d62b39ea67d2789ea496f
+git -C ../chipcell-idf submodule update --init --recursive --depth 1
+../chipcell-idf/install.sh esp32s31
+```
+
+```sh
+. ../chipcell-idf/export.sh
+idf.py --preview set-target esp32s31
+idf.py --preview build
+```
+
+应用镜像是 `build/chipcell.bin`。该 SDK 中 S31 仍为预览目标。默认固定 320 MHz，启用 USB Serial/JTAG 和以太网 DHCP，**关闭 LTE 发射**。复用旧的 sdkconfig 时请检查已有选项。
+
+## 上电观察
+
+请使用专用实验板。完整烧写会更换引导程序、分区表和应用，先保存原有固件。仓库使用单应用布局，应用位于 0x10000，没有 OTA 分区。请替换为实际串口。
+
+```sh
+idf.py --preview -p /dev/ttyACM0 flash monitor
+```
+
+1. 用网线接到提供 DHCP 的路由器，观察 `ETH link=up` 和 `ETH ipv4=...`。射频流程无需等待分配 IP。
+2. 板子先进行 60 秒无发射演练。接入隔离的 2330.0 或 2624.6 MHz LTE TDD 普通 CP 信号，需要能解出 MIB。每个频点最多尝试 144 次，搜索预算 20 秒。
+3. 同一小区连续三组、每组六帧通过检查后，板子会自动软重启一次，应用数字载波补偿并再次演练。默认结束状态是 `ChipCell state=dry_complete rf=off`。无参考时显示 `no_reference` 并停止。时序超限可查最后一条 `PLAY` 的 reason。
+4. 仅在获准且射频隔离的实验环境中启用广播。执行 `idf.py --preview menuconfig`，在 ChipCell 菜单开启单次 60 秒广播，再编译烧写。这个选项会保留。每次上电或硬复位通过检查后都可能产生校准音并广播一次。板子无法检测屏蔽状态，开箱前请断电。
+
+固定广播配置为 B41、2500 MHz、PCI 42、PLMN 00101、25 RB、TDD 配置 1、特殊子帧配置 0。播放完成后显示 `tx_complete` 并关闭射频。完成计数无法证明天线端波形质量或手机接收成功。
+
+## 代码入口
+
+- [启动流程](main/main.c) 和 [启动校验](main/startup.h) 管理预热、测频结果的一次性交接和射频启停。
+- [测频](main/cal.c) 完成 16 到 1.92 Msps 转换、同步搜索、PBCH 译码和频偏估计。
+- [广播](main/replay.c) 和 [射频定时](main/radio.c) 复用两块 RF RAM，缓存 200 个常用页，展开冷页并叠加动态 PBCH。
+- [波形表](main/waveform) 包含固定的小区标识、系统信息和资源布局。改变这些参数需要重新生成表，离线工具单独维护。
+- [以太网](main/ethernet.c) 负责 RGMII、PHY 初始化和 DHCP。[硬件代码](radio) 包含射频、时钟和向量搬运实现。
+
+固件沿用 [GPL-3.0-or-later](LICENSE)。来源、第三方组件和依赖见 [NOTICE.md](NOTICE.md)。反馈问题时请注明板型、SDK 提交、编译配置和现象，隐去设备标识，勿提交密钥、抓包或固件备份。
