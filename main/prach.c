@@ -7,7 +7,9 @@
 
 enum { ZC = 839, NCS = 13, LOW_BIN = (9 * 12 - 25 * 6) * 12 + 7 + 6 };
 #define TAU 6.28318530718f
-static iq x[RA_N] __attribute__((aligned(64)));
+#include "rx_scratch.h"
+rx_scratch scratch __attribute__((aligned(64)));
+#define x scratch.prach
 static iq quarter[257];
 static int16_t root[ZC][2];
 

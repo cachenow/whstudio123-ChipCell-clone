@@ -4,6 +4,7 @@
 #include <string.h>
 #include "esp_attr.h"
 #include "esp_cpu.h"
+#include "esp_system.h"
 #include "esp_rom_sys.h"
 #include "soc/hp_system_reg.h"
 #include "soc/soc.h"
@@ -97,7 +98,7 @@ bool replay(bool rf, unsigned halves)
         return false;
     }
 #ifdef CONFIG_CHIPCELL_PRACH
-    enum { IDLE_HALF = 9 };
+    enum { IDLE_HALF = 1 };
     unsigned submitted = 0;
     prach_init();
     ra = (ra_state){0};
@@ -193,6 +194,13 @@ bool replay(bool rf, unsigned halves)
             unsigned tail_points = TAIL * PAGE;
             resume = false;
 #ifdef CONFIG_CHIPCELL_RAR
+            if (ra.msg3_due && h == ra.msg3_due) {
+                ra.msg3_due = 0;
+                if (!listen_msg3(&p, &profile, h, at, rf, &reason)) {
+                    ok = false;
+                    break;
+                }
+            }
             if (stage_response(&p, h, at)) {
                 tail_points = RAR_POINTS;
                 resume = h + 1 < halves;
@@ -213,7 +221,7 @@ bool replay(bool rf, unsigned halves)
             }
 #endif
             // Idle task gets a tick only in a measured slack window once per second.
-            if (h % 200 == IDLE_HALF &&
+            if (h % 192 == IDLE_HALF &&
                 (int32_t)(at + S31_CPU_US(3968) - esp_cpu_get_cycle_count()) > (int)S31_CPU_US(1400))
                 vTaskDelay(1);
             reason = "tail_play";
@@ -227,6 +235,7 @@ bool replay(bool rf, unsigned halves)
             if (tail_points == RAR_POINTS) {
                 record_response(h, RAR_PLAYED);
                 ra.played++;
+                ra.msg3_due = h + 2;
             }
 #endif
             if (listen && ra.captures > submitted) {
@@ -253,10 +262,15 @@ bool replay(bool rf, unsigned halves)
 #ifdef CONFIG_CHIPCELL_RAR
         if (!rf && ra.played != ra.planned)
             reason = "rar_rehearsal";
+        else if (ra.msg3_missed || ra.msg3_captures != ra.msg3_decoded)
+            reason = "msg3_incomplete";
 #endif
         ok = false;
     }
 #endif
+    printf("MEM worker_stack_min=%u scheduler_stack_min=%u heap_free=%u heap_min=%u\n",
+           (unsigned)uxTaskGetStackHighWaterMark(renderer), (unsigned)uxTaskGetStackHighWaterMark(NULL),
+           (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size());
     if (!ok)
         failed = true;
     printf(

@@ -6,6 +6,8 @@
 #include "rar.h"
 #ifdef CONFIG_CHIPCELL_RAR
 #include "rar_tx.h"
+#include "msg3.h"
+#define MSG3_JOB (1u << 30)
 // CPU1 writes two bits per possible reception. CPU0 may still be working
 // when a deadline expires, so never write into CPU0's hit ring from CPU1.
 enum rar_status { RAR_NONE, RAR_LATE, RAR_ABORTED, RAR_PLAYED };
@@ -33,6 +35,10 @@ typedef struct {
     unsigned busy;
 #ifdef CONFIG_CHIPCELL_RAR
     bool rehearse;
+    unsigned msg3_due, msg3_captures, msg3_missed, msg3_collect_max;
+    unsigned msg3_decoded, msg3_dmrs, msg3_crc, msg3_requests, msg3_max, msg3_iters;
+    unsigned last_request_half, last_cause;
+    uint8_t contention_id[6];
     unsigned ready_half, processed_half, render_max;
     unsigned planned, late, aborted, played, mix_max;
 #endif
@@ -46,12 +52,40 @@ typedef struct {
     } hits[16];
 } ra_state;
 static ra_state ra;
-static prach_window window __attribute__((aligned(64)));
+static union {
+    prach_window prach;
+#ifdef CONFIG_CHIPCELL_RAR
+    msg3_window msg3;
+#endif
+} capture __attribute__((aligned(64)));
+_Static_assert(sizeof capture == sizeof(prach_window), "extra RX buffer");
+#ifdef CONFIG_CHIPCELL_RAR
+static void process_msg3(unsigned half)
+{
+    unsigned start = esp_cpu_get_cycle_count();
+    msg3_result r = msg3_decode(&capture.msg3, tx_hz());
+    unsigned elapsed = esp_cpu_get_cycle_count() - start;
+    if (elapsed > ra.msg3_max)
+        ra.msg3_max = elapsed;
+    ra.msg3_decoded++;
+    ra.msg3_dmrs += r.pilot_score >= 300;
+    ra.msg3_crc += r.crc_ok;
+    if (r.iterations > ra.msg3_iters)
+        ra.msg3_iters = r.iterations;
+    if (r.request) {
+        ra.msg3_requests++;
+        ra.last_cause = (r.mac[6] >> 1) & 7;
+        ra.last_request_half = half;
+        memcpy(ra.contention_id, r.mac + 1, sizeof ra.contention_id);
+    }
+    __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
+}
+#endif
 
 static void process_ra(unsigned half)
 {
     unsigned start = esp_cpu_get_cycle_count();
-    prach_result r = prach_detect(&window, tx_hz(), ra.lag16);
+    prach_result r = prach_detect(&capture.prach, tx_hz(), ra.lag16);
     unsigned elapsed = esp_cpu_get_cycle_count() - start;
     if (elapsed > ra.detect_max)
         ra.detect_max = elapsed;
@@ -105,6 +139,13 @@ static void render_task(void *unused)
         if (xTaskNotifyWait(0, UINT32_MAX, &request, portMAX_DELAY) != pdTRUE)
             continue;
 #ifdef CONFIG_CHIPCELL_PRACH
+#ifdef CONFIG_CHIPCELL_RAR
+        if (request & MSG3_JOB) {
+            if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE))
+                process_msg3(request & ~MSG3_JOB);
+            continue;
+        }
+#endif
         if (request & RA_JOB) {
             if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE))
                 process_ra(request & ~RA_JOB);

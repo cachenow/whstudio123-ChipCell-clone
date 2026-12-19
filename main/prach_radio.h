@@ -18,8 +18,9 @@ static void select_rx(const chipcell_rf_profile_t *p)
     REG_WRITE(0x2010702c, p->rx_gain);
 }
 
-static bool IRAM_ATTR adc_window(unsigned when, bool rf)
+static bool IRAM_ATTR adc_window(unsigned when, bool rf, unsigned words, unsigned cap)
 {
+    unsigned timeout = S31_CPU_NATIVE(words) + S31_CPU_US(14);
     uint32_t ctrl = 0;
     if (rf) {
         // The radio only needs B for setup and capture. During the long
@@ -29,7 +30,7 @@ static bool IRAM_ATTR adc_window(unsigned when, bool rf)
         REG_WRITE(BANK, 0xff000000u);
         __asm__ volatile("fence" ::: "memory");
         REG_WRITE(RA_MODE, (REG_READ(RA_MODE) & ~0x01fe0000u) | (1u << 21) | (3u << 17));
-        ctrl = (REG_READ(RA_CTRL) & ~0x803fffffu) | RA_CAP | BIT(17);
+        ctrl = (REG_READ(RA_CTRL) & ~0x803fffffu) | cap | BIT(17);
         REG_WRITE(RA_CTRL, ctrl | BIT(18));
         REG_WRITE(RA_CTRL, ctrl);
     }
@@ -50,21 +51,23 @@ static bool IRAM_ATTR adc_window(unsigned when, bool rf)
         REG_CLR_BIT(RA_CTRL, BIT(19));
         do {
             count = REG_READ(RA_MODE) & 0x1ffffu;
-        } while (count < RA_WORDS && esp_cpu_get_cycle_count() - start < S31_CPU_US(830));
+        } while (count < words && esp_cpu_get_cycle_count() - start < timeout);
         REG_WRITE(RA_CTRL, ctrl);
         REG_WRITE(BANK, 0);
         __asm__ volatile("fence" ::: "memory");
     } else {
-        while (esp_cpu_get_cycle_count() - start < S31_CPU_US(830)) {
+        while (esp_cpu_get_cycle_count() - start < timeout) {
         }
-        count = RA_WORDS;
+        count = words;
     }
     unsigned elapsed = esp_cpu_get_cycle_count() - start;
     if (lag > ra.lag_max)
         ra.lag_max = lag;
-    ra.count = count;
+    if (words == RA_WORDS)
+        ra.count = count;
     ra.lag16 = (lag + S31_CPU_NATIVE(1) / 2) / S31_CPU_NATIVE(1);
-    return count >= RA_WORDS && count < RA_CAP && elapsed >= S31_CPU_US(810) && elapsed < S31_CPU_US(835);
+    return count >= words && count < cap && elapsed + S31_CPU_US(6) >= S31_CPU_NATIVE(words) &&
+           elapsed < timeout + S31_CPU_US(5);
 }
 
 static bool listen_sf3(playback *p, const chipcell_rf_profile_t *profile, unsigned h, unsigned at, bool rf,
@@ -91,7 +94,7 @@ static bool listen_sf3(playback *p, const chipcell_rf_profile_t *profile, unsign
     for (unsigned i = 0; i < RA_GUARD; i++)
         b[RA_CAP + i] = sentinel;
     *reason = "prach_adc";
-    if (!adc_window(target, rf))
+    if (!adc_window(target, rf, RA_WORDS, RA_CAP))
         return false;
     unsigned begin = esp_cpu_get_cycle_count();
     if (rf)
@@ -103,7 +106,7 @@ static bool listen_sf3(playback *p, const chipcell_rf_profile_t *profile, unsign
     for (unsigned i = 0; i < RA_GUARD; i++)
         if (b[RA_CAP + i] != sentinel)
             return false;
-    prach_collect(&window, b);
+    prach_collect(&capture.prach, b);
     restore_tail(p, h);
     unsigned elapsed = esp_cpu_get_cycle_count() - begin;
     if (elapsed > ra.restore_max)
@@ -127,6 +130,60 @@ static bool submit_ra(unsigned h)
 }
 
 #ifdef CONFIG_CHIPCELL_RAR
+// The first Msg3 after SF9 is SF7, two half-frames later. Only a
+// successfully completed PLAY arms this one-shot capture.
+static bool listen_msg3(playback *p, const chipcell_rf_profile_t *profile, unsigned h, unsigned at, bool rf,
+                        const char **reason)
+{
+    enum { CAP = 15616 };
+    _Static_assert(CAP + RA_GUARD < RAR_POINTS && CAP > MSG3_WORDS + 512, "Msg3 RF bounds");
+    unsigned target = at + S31_CPU_US(MSG3_START_US);
+    if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE) ||
+        (int32_t)(target - esp_cpu_get_cycle_count()) < (int)S31_CPU_US(150)) {
+        ra.msg3_missed++;
+        return true;
+    }
+    const uint32_t sentinel = 0xa55aa55au;
+    volatile uint32_t *b = p->b;
+    if (rf) {
+        select_rx(profile);
+        b[256] = b[MSG3_WORDS - 1] = sentinel;
+    } else {
+        for (unsigned i = 0; i < CAP; i++)
+            b[i] = i * 2654435761u;
+    }
+    for (unsigned i = 0; i < RA_GUARD; i++)
+        b[CAP + i] = sentinel;
+    *reason = "msg3_adc";
+    if (!adc_window(target, rf, MSG3_WORDS, CAP))
+        return false;
+    unsigned start = esp_cpu_get_cycle_count();
+    if (rf)
+        select_tx(profile);
+    *reason = "msg3_bounds";
+    if (b[256] == sentinel || b[MSG3_WORDS - 1] == sentinel)
+        return false;
+    for (unsigned i = 0; i < RA_GUARD; i++)
+        if (b[CAP + i] != sentinel)
+            return false;
+    msg3_collect(&capture.msg3, b, ra.lag16);
+    restore_tail(p, h);
+    unsigned elapsed = esp_cpu_get_cycle_count() - start;
+    if (elapsed > ra.msg3_collect_max)
+        ra.msg3_collect_max = elapsed;
+    *reason = "msg3_restore_late";
+    if ((int32_t)(at + S31_CPU_US(3928) - esp_cpu_get_cycle_count()) < 0)
+        return false;
+    __atomic_store_n(&ra.busy, 1, __ATOMIC_RELEASE);
+    *reason = "msg3_submit";
+    if (xTaskNotify(renderer, MSG3_JOB | h, eSetValueWithoutOverwrite) != pdPASS) {
+        __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
+        return false;
+    }
+    ra.msg3_captures++;
+    return true;
+}
+
 // Called only after the next lead has been prepared. The default SF9
 // remains valid until CPU0 publishes a positive result for this very half.
 static bool stage_response(playback *p, unsigned half, unsigned at)
@@ -170,9 +227,14 @@ static bool ra_finish(bool rf)
            rf, ra.captures, ra.skipped, ra.complete, ra.detections, ra.strongest, ra.clip_max, ra.count,
            ra.lag_max, ra.restore_max, ra.detect_max);
 #ifdef CONFIG_CHIPCELL_RAR
+    printf("MSG3 rf=%u captures=%u missed=%u analyzed=%u dmrs=%u crc=%u requests=%u max_iter=%u "
+           "collect_max_cycles=%u dsp_max_cycles=%u last_half=%u last_cause=%u\n",
+           rf, ra.msg3_captures, ra.msg3_missed, ra.msg3_decoded, ra.msg3_dmrs, ra.msg3_crc, ra.msg3_requests,
+           ra.msg3_iters, ra.msg3_collect_max, ra.msg3_max, ra.last_request_half, ra.last_cause);
     printf("RAR rf=%u slots=%u late=%u aborted=%u played=%u render_max_cycles=%u mix_max_cycles=%u\n", rf,
            ra.planned, ra.late, ra.aborted, ra.played, ra.render_max, ra.mix_max);
-    if (!rf && (ra.played != ra.planned || ra.planned == 0))
+    if (ra.msg3_captures != ra.msg3_decoded ||
+        (!rf && (ra.msg3_missed || ra.played != ra.planned || ra.planned == 0)))
         return false;
 #endif
     if (rf) {
