@@ -6,21 +6,37 @@
 #include <math.h>
 #ifdef ESP_PLATFORM
 #include "esp_attr.h"
+#include "esp_cpu.h"
+#include "sdkconfig.h"
 #define HOT IRAM_ATTR
 #else
 #define HOT
+#endif
+
+#ifdef CONFIG_CHIPCELL_RAR
+#include "rar_tx.h"
+enum { B_START = RAR_POINTS / PAGE };
+// Six hot pages no longer fit above the longer SF9. Keep them in SRAM.
+_Static_assert(RAR_POINTS % PAGE == 0 && RAR_POINTS >= TAIL * PAGE, "RAR page alignment");
+#else
+enum { B_START = TAIL };
 #endif
 
 enum {
     RESIDENT = sizeof(pages) / sizeof(*pages) / PAGE - 1,
     COUNT = RESIDENT + 1 + sizeof(cold) / (2 * PAGE),
     A_CACHE = A_WORDS / PAGE - LEAD,
+    B_CACHE = B_WORDS / PAGE - B_START,
     FIRST = 8000,
     END = FIRST + 4575
 };
 static const uint32_t *lookup[RESIDENT + 1];
 _Static_assert(sizeof(schedule) / sizeof(*schedule) == HALF_COUNT * HALF, "bad index");
-_Static_assert(RESIDENT <= A_CACHE + B_WORDS / PAGE - TAIL, "bad cache size");
+#ifdef CONFIG_CHIPCELL_RAR
+static uint32_t spill[RESIDENT - A_CACHE - B_CACHE][PAGE] __attribute__((aligned(64)));
+#else
+_Static_assert(RESIDENT <= A_CACHE + B_CACHE, "bad cache size");
+#endif
 _Static_assert(sizeof(mib_samples) == 1024 * 1124, "incomplete SFN cycle");
 _Static_assert(END <= LEAD * PAGE, "PBCH outside lead");
 
@@ -31,10 +47,7 @@ static int correction;
 static uint32_t increment;
 static int16_t lut[1024][2];
 static int32_t cold_lut[1024][2];
-int tx_hz(void)
-{
-    return correction;
-}
+int tx_hz(void) { return correction; }
 
 bool set_tx_hz(int hz)
 {
@@ -53,10 +66,7 @@ bool set_tx_hz(int hz)
     return true;
 }
 
-static inline uint32_t pack(int i, int q)
-{
-    return ((uint32_t)i & 1023u) | (((uint32_t)q & 1023u) << 10);
-}
+static inline uint32_t pack(int i, int q) { return ((uint32_t)i & 1023u) | (((uint32_t)q & 1023u) << 10); }
 
 static inline uint32_t rotate(uint32_t x, uint32_t phase)
 {
@@ -67,7 +77,7 @@ static inline uint32_t rotate(uint32_t x, uint32_t phase)
 
 bool preload(playback *p, uint32_t *a, uint32_t *b)
 {
-    *p = (playback){a, b, 0};
+    *p = (playback){.a = a, .b = b};
     unsigned short pos[RESIDENT + 1] = {0};
     for (unsigned i = 0; i < HALF_COUNT * HALF; i++) {
         int id = schedule[i];
@@ -81,7 +91,15 @@ bool preload(playback *p, uint32_t *a, uint32_t *b)
     }
     for (unsigned id = 1; id <= RESIDENT; id++) {
         unsigned j = id - 1;
-        uint32_t *dst = j < A_CACHE ? a + (LEAD + j) * PAGE : b + (TAIL + j - A_CACHE) * PAGE;
+        uint32_t *dst;
+        if (j < A_CACHE)
+            dst = a + (LEAD + j) * PAGE;
+#ifdef CONFIG_CHIPCELL_RAR
+        else if (j >= A_CACHE + B_CACHE)
+            dst = spill[j - A_CACHE - B_CACHE];
+#endif
+        else
+            dst = b + (B_START + j - A_CACHE) * PAGE;
         s31_rf_copy_words(dst, pages + id * PAGE, PAGE);
         if (increment)
             for (unsigned k = 0; k < PAGE; k++)
@@ -92,10 +110,7 @@ bool preload(playback *p, uint32_t *a, uint32_t *b)
     return true;
 }
 
-static inline uint32_t expand(const int8_t *in)
-{
-    return pack(3 * in[0], 3 * in[1]);
-}
+static inline uint32_t expand(const int8_t *in) { return pack(3 * in[0], 3 * in[1]); }
 
 // Keep repeated pages in native format. Infrequent pages need half as many
 // flash reads. Restage all pages touched by the previous dynamic PBCH.
@@ -194,11 +209,16 @@ void stage_lead(playback *p, unsigned half)
 // samples in the downlink, including pages that should contain zeros.
 void HOT restore_tail(playback *p, unsigned half)
 {
+    p->dirty_tail = false;
     fill(p->b, schedule + (half % HALF_COUNT) * HALF + 500, TAIL, NULL, false);
 }
 
 void stage_tail(playback *p, unsigned half)
 {
+    if (p->dirty_tail) {
+        restore_tail(p, half);
+        return;
+    }
     const uint16_t *ids = schedule + (half % HALF_COUNT) * HALF;
     fill(p->b, ids + 500, TAIL, half % HALF_COUNT ? ids + 500 - HALF : 0, false);
 }
@@ -223,3 +243,67 @@ bool verify(const playback *p, unsigned half)
     }
     return true;
 }
+
+#ifdef CONFIG_CHIPCELL_RAR
+// Q4 input retains precision through rotation at 1.92 Msps.
+void HOT rar_rotate(int16_t *out, int i, int q, uint32_t phase)
+{
+    if (increment) {
+        const int16_t *v = lut[phase >> 22];
+        out[0] = (i * v[0] - q * v[1] + 8192) >> 14;
+        out[1] = (i * v[1] + q * v[0] + 8192) >> 14;
+    } else {
+        out[0] = i;
+        out[1] = q;
+    }
+}
+
+static inline bool mix_expired(uint32_t deadline)
+{
+#ifdef ESP_PLATFORM
+    return (int32_t)(esp_cpu_get_cycle_count() - deadline) >= 0;
+#else
+    (void)deadline;
+    return false;
+#endif
+}
+
+// 275 low-rate samples encompass CFI=2. Start at ceil(275*25/3).
+// SF9 was staged before this call. Its CRS is already in bank B.
+bool HOT rar_mix(uint32_t *dst, const int8_t *base, const int16_t (*symbols)[2], uint32_t deadline)
+{
+    enum { CONTROL = 2292 };
+    uint32_t phase = 64000u * increment;
+    for (unsigned j = 0; j < CONTROL; j++, phase += increment) {
+        if (!(j % PAGE) && mix_expired(deadline))
+            return false;
+        uint32_t v = expand(base + j * 2);
+        dst[j] = increment ? rotate(v, phase) : v;
+    }
+    // Linear interpolation of the central 36/128 bins. Q4 x 25
+    // maps to IQ10 with a rounded reciprocal of 400 in Q20.
+    int frac = 1;
+    for (unsigned j = CONTROL; j < RAR_POINTS; j++) {
+        if (!(j % PAGE) && mix_expired(deadline))
+            return false;
+        int i = (((25 - frac) * symbols[0][0] + frac * symbols[1][0]) * 2621 + 524288) >> 20;
+        int q = (((25 - frac) * symbols[0][1] + frac * symbols[1][1]) * 2621 + 524288) >> 20;
+        frac += 3;
+        if (frac >= 25) {
+            frac -= 25;
+            symbols++;
+        }
+        if (j < TAIL * PAGE) {
+            uint32_t v = dst[j];
+            i += (int)((v ^ 512) & 1023) - 512;
+            q += (int)(((v >> 10) ^ 512) & 1023) - 512;
+        }
+#ifndef ESP_PLATFORM
+        if (i > 511 || i < -512 || q > 511 || q < -512)
+            __builtin_trap();
+#endif
+        dst[j] = pack(i, q);
+    }
+    return true;
+}
+#endif

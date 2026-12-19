@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "rar_tx.h"
+#include "rar_sf9.h"
+#include "fft128.h"
+#include <math.h>
+#include <string.h>
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#define HOT IRAM_ATTR
+#else
+#define HOT
+#endif
+
+// CPU0 produces 12 low-rate symbols after correlation. CPU1 consumes
+// them only for this same frame. LTE symbols 0 and 1 carry the DCI.
+enum { MASK_BYTES = 104, START = 275, N = 1920 - START };
+static int16_t data[N + 1][2];
+static iq bins[128], time_iq[128];
+_Static_assert(sizeof(rar_masks) == 12 * MASK_BYTES && sizeof(rar_base) == 4584, "SF9 table mismatch");
+_Static_assert(RAR_RNTI == 4 && RAR_LAB_CRNTI == 0x1234 && RAR_SF == 9, "regenerate RAR tables");
+
+void rar_tx_init(void) { fft128_init(); }
+
+static inline float component(const uint8_t *bits, int bit)
+{
+    return (bits[bit / 8] & (128u >> (bit % 8))) ? -RAR_SCALE : RAR_SCALE;
+}
+
+bool rar_render(const uint8_t pdu[RAR_BYTES])
+{
+    unsigned id = pdu[0] & 63;
+    unsigned ta = (pdu[1] << 4) | (pdu[2] >> 4);
+    // Reject changes to the lab grant even if rar_prepare has changed
+    // since the basis was generated.
+    static const uint8_t lab_grant[] = {0x7a, 0x0c, 0x12, 0x34};
+    if ((pdu[2] & 15) || memcmp(pdu + 3, lab_grant, sizeof lab_grant))
+        return false;
+    uint8_t fixed[RAR_BYTES];
+    if (ta > RAR_TA_MAX || !rar_prepare(fixed, id, ta, RAR_LAB_CRNTI) || memcmp(fixed, pdu, RAR_BYTES))
+        return false;
+
+    // With fixed length, grant, RV and scrambling, CRC24, Turbo encoding
+    // and rate matching are affine in the eleven changing input bits.
+    // Combine the zero codeword and the selected basis differences.
+    uint8_t bits[MASK_BYTES];
+    memcpy(bits, rar_masks, MASK_BYTES);
+    unsigned code = id | (ta << 6);
+    for (int i = 0; i < 11; i++)
+        if (code & (1u << i))
+            for (int k = 0; k < MASK_BYTES; k++)
+                bits[k] ^= rar_masks[(1 + i) * MASK_BYTES + k];
+
+    // Start after two control symbols at 1.92 Msps. Carry phase from
+    // the half-frame epoch, including SF5..8, into the first CP sample.
+    uint32_t step = (uint32_t)llround(tx_hz() * (4294967296.0 / 1920000));
+    uint32_t phase = (7680u + START) * step;
+    int bit = 0, n = 0;
+    for (int l = 2; l < 14; l++) {
+        bool crs = l == 4 || l == 7 || l == 11;
+        for (int j = 0; j < 36; j++) {
+            // Localized PRBs 11..13 straddle the unused centre bin.
+            int k = j < 18 ? 110 + j : j - 17;
+            if (crs && j % 6 == (l == 7 ? 0 : 3)) {
+                bins[k] = (iq){0, 0};
+                continue;
+            }
+            bins[k] = (iq){component(bits, bit), -component(bits, bit + 1)};
+            bit += 2;
+        }
+        fft128(bins, time_iq);
+        for (int k = -(l == 7 ? 10 : 9); k < 128; k++) {
+            int i = (int)(time_iq[k & 127].r * 16);
+            int q = (int)(-time_iq[k & 127].i * 16);
+            rar_rotate(data[n], i, q, phase);
+            phase += step;
+            n++;
+        }
+    }
+    data[N][0] = data[N][1] = 0;
+    return bit == 828 && n == N;
+}
+
+bool HOT rar_stage(playback *p, uint32_t deadline)
+{
+    // Even an aborted mix invalidates every delta-update assumption.
+    p->dirty_tail = true;
+    return rar_mix(p->b, rar_base, data, deadline);
+}
