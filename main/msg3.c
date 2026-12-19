@@ -4,6 +4,7 @@
 #include "rar.h"
 #include "rx_scratch.h"
 #include "msg3_sf7.h"
+#include "rv_sf7.h"
 #include <math.h>
 #include <string.h>
 #ifdef ESP_PLATFORM
@@ -276,9 +277,13 @@ static void HOT combine(int8_t *llr)
 
 // GCC folds the hot stages into this entry point. Keep the complete
 // receiver in IRAM so cold instruction fetches cannot delay PHICH.
-msg3_result HOT pusch_decode(const msg3_window *window, int hz)
+msg3_result HOT pusch_receive(const msg3_window *window, int hz, unsigned rv, int8_t *history)
 {
     msg3_result result = {0};
+    if (rv > 3 || (rv && !history))
+        return result;
+    if (!rv && history)
+        memset(history, 0, 252);
     demodulate(window, hz);
     result.pilot_score = equalize();
     if (result.pilot_score < 300)
@@ -286,7 +291,18 @@ msg3_result HOT pusch_decode(const msg3_window *window, int hz)
     int8_t llr[252];
     uint8_t bits[80];
     combine(llr);
-    result.crc_ok = decode(llr, bits, &result.iterations);
+    // One PID, NDI toggles only for a new transport block. Rate matching
+    // changes on retransmission, so add soft bits in decoder order.
+    if (history) {
+        if (!rv)
+            memcpy(history, llr, 252);
+        else
+            for (int i = 0; i < 252; i++) {
+                unsigned j = rv_index[rv - 1][i];
+                history[j] = clip(history[j] + llr[i]);
+            }
+    }
+    result.crc_ok = decode(history ? history : llr, bits, &result.iterations);
     if (!result.crc_ok)
         return result;
     for (int i = 0; i < 56; i++)
@@ -296,7 +312,7 @@ msg3_result HOT pusch_decode(const msg3_window *window, int hz)
 
 msg3_result HOT msg3_decode(const msg3_window *window, int hz)
 {
-    msg3_result result = pusch_decode(window, hz);
+    msg3_result result = pusch_receive(window, hz, 0, NULL);
     if (!result.crc_ok)
         return result;
     // One final CCCH SDU, UL-CCCH c1 / rrcConnectionRequest / release 8.

@@ -2,6 +2,7 @@
 #include "rar_tx.h"
 #include "rar_sf9.h"
 #include "setup_sf4.h"
+#include "complete_sf.h"
 #include "rx_scratch.h"
 #include <math.h>
 #include <string.h>
@@ -73,6 +74,28 @@ bool setup_render(rar_window *out, const uint8_t identity[6])
             for (int k = 0; k < MASK_BYTES; k++)
                 bits[k] ^= setup_masks[(1 + i) * MASK_BYTES + k];
     return render(out, bits);
+}
+
+// SF4, DL HARQ process 1. RLC STATUS acknowledges all SN below ACK_SN.
+// Send only after an in-order SDU, so the NACK list is empty.
+bool status_render(rar_window *out, unsigned sn)
+{
+    _Static_assert(sizeof status_masks == 11 * MASK_BYTES && sizeof status_control == sizeof setup_base,
+                   "STATUS profile");
+    if (!sn || sn >= 1024)
+        return false;
+    uint8_t bits[MASK_BYTES];
+    memcpy(bits, status_masks, sizeof bits);
+    for (unsigned i = 0; i < 10; i++)
+        if (sn & (1u << i))
+            for (unsigned k = 0; k < MASK_BYTES; k++)
+                bits[k] ^= status_masks[(i + 1) * MASK_BYTES + k];
+    return render(out, bits);
+}
+bool HOT status_stage(playback *p, const rar_window *in, unsigned deadline)
+{
+    p->dirty_tail = true;
+    return rar_mix(p->b, status_control, in->iq16, deadline);
 }
 
 static bool render(rar_window *out, const uint8_t *bits)

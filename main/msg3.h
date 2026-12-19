@@ -15,5 +15,5 @@ typedef struct {
     uint8_t mac[7];
 } msg3_result;
 void msg3_collect(msg3_window *out, const volatile uint32_t *raw, int lag16);
-msg3_result pusch_decode(const msg3_window *window, int hz);
+msg3_result pusch_receive(const msg3_window *window, int hz, unsigned rv, int8_t *history);
 msg3_result msg3_decode(const msg3_window *window, int hz);

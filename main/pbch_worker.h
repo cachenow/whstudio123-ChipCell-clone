@@ -8,7 +8,7 @@
 #include "rar_tx.h"
 #include "msg3.h"
 #include "sr.h"
-#include "first_ul.h"
+#include "connection.h"
 #define UL_JOB (1u << 29)
 #define MSG3_JOB (1u << 30)
 // CPU1 writes two bits per possible reception. CPU0 may still be working
@@ -40,8 +40,15 @@ typedef struct {
     bool rehearse;
     unsigned sr_until, sr_windows, sr_hits, sr_forced, sr_missed, sr_expired, sr_peak, sr_max;
     unsigned grant_ready, grants, grant_max, ul_due, ul_captures, ul_missed, ul_decoded, ul_crc, ul_max,
-        ul_ack, ul_nack;
+        ul_ack, ul_nack, ul_forced;
     unsigned ul_other, ul_bsr, ul_group, ul_index, ul_srb, ul_first;
+    // CPU1 owns the grant clock. CPU0 owns the decoder and reassembly.
+    bool pending, ndi;
+    unsigned round, job_round, job_number, session_blocks, retries, repeat_grants, stopped, deadlines;
+    unsigned status_due, status_ready, status_played, ul_last, complete_count, attach_count, nas_size;
+    unsigned gaps, duplicates, invalid, overflow;
+    connection_rx rx;
+    int8_t history[252];
     unsigned msg3_due, msg3_captures, msg3_missed, msg3_collect_max;
     unsigned msg3_decoded, msg3_dmrs, msg3_crc, msg3_requests, msg3_max, msg3_iters;
     unsigned last_request_half, last_cause;
@@ -74,18 +81,19 @@ static union {
 } capture __attribute__((aligned(64)));
 _Static_assert(sizeof capture == sizeof(prach_window), "extra RX buffer");
 #ifdef CONFIG_CHIPCELL_RAR
-// The first connected-mode UL grant deliberately reuses the Msg3 PHY
-// profile. Its payload belongs to a different channel, never to UL-CCCH.
+// Only CPU0 touches the soft history. A new SR starts a fresh RLC window.
+// The release store publishes both the decision and the exact capture epoch.
 static void process_ul(unsigned half)
 {
     unsigned start = esp_cpu_get_cycle_count();
-    msg3_result r = pusch_decode(&capture.msg3, tx_hz());
-    __atomic_store_n(&ra.feedback, (half << 2) | r.crc_ok, __ATOMIC_RELEASE);
-    unsigned cycles = esp_cpu_get_cycle_count() - start;
-    if (cycles > ra.ul_max)
-        ra.ul_max = cycles;
+    const unsigned number = ra.job_number, round = ra.job_round;
+    if (number == 1 && !round)
+        connection_clear(&ra.rx);
+    static const uint8_t rv[] = {0, 2, 3, 1};
+    msg3_result r = pusch_receive(&capture.msg3, tx_hz(), rv[round], ra.history);
     ra.ul_decoded++;
     ra.ul_crc += r.crc_ok;
+    enum segment_result result = SEG_INVALID;
     if (r.crc_ok) {
         first_ul m;
         if (first_ul_parse(r.mac, &m)) {
@@ -96,9 +104,35 @@ static void process_ul(unsigned half)
             }
             ra.ul_srb += m.srb_bytes > 0;
             ra.ul_first += m.first_amd;
+            setup_complete c;
+            result = connection_push(&ra.rx, &m, r.mac, &c);
+            ra.gaps += result == SEG_GAP;
+            ra.duplicates += result == SEG_DUPLICATE;
+            ra.invalid += result == SEG_INVALID;
+            ra.overflow += result == SEG_LIMIT;
+            if (result == SEG_COMPLETE) {
+                ra.complete_count++;
+                ra.attach_count += c.attach;
+                ra.nas_size = c.length;
+            }
         } else
             ra.ul_other++;
     }
+    // No-RF rehearsal covers a failed first decode, a retry and subsequent
+    // grants. The real CRC and NAS counters above never include forced data.
+    bool force = ra.rehearse && !r.crc_ok && (number > 1 || round);
+    ra.ul_forced += force;
+    bool done = result == SEG_COMPLETE || (force && number == 3);
+    bool more = result == SEG_MORE || result == SEG_DUPLICATE || (force && !done);
+    unsigned decision = (half << 3) | (done ? 4u : 0u) | (more ? 2u : 0u) | (r.crc_ok || force);
+    __atomic_store_n(&ra.feedback, decision, __ATOMIC_RELEASE);
+    unsigned cycles = esp_cpu_get_cycle_count() - start;
+    if (cycles > ra.ul_max)
+        ra.ul_max = cycles;
+    if (done && status_render(&capture.rar, force ? number : ra.rx.sn))
+        ra.status_ready = half;
+    if (done || (r.crc_ok && !more))
+        connection_clear(&ra.rx);
     __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
 }
 
@@ -108,9 +142,10 @@ static void process_msg3(unsigned half)
     msg3_result r = msg3_decode(&capture.msg3, tx_hz());
     // In rehearsal force both ACK and NACK paths independently of the
     // artificial ADC pattern. A real grant always uses the actual CRC.
-    bool synthetic = ra.rehearse && !r.request && (half % 32 != 13);
+    // Count attempts: continuous grants may always return at the same phase.
+    bool synthetic = ra.rehearse && !r.request && (ra.msg3_decoded % 4 != 3);
     bool ack = synthetic || r.crc_ok;
-    unsigned outcome = (half << 2) | ((r.request || synthetic) ? 2u : 0u) | ack;
+    unsigned outcome = (half << 3) | ((r.request || synthetic) ? 2u : 0u) | ack;
     __atomic_store_n(&ra.feedback, outcome, __ATOMIC_RELEASE);
     unsigned elapsed = esp_cpu_get_cycle_count() - start;
     if (elapsed > ra.msg3_max)

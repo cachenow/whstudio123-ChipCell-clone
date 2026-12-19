@@ -131,15 +131,20 @@ static bool submit_ra(unsigned h)
 
 #ifdef CONFIG_CHIPCELL_RAR
 // SF7 has a single owner. Suppress new random access
-// while waiting for the SR or the granted PUSCH. A new opportunity
-// after 80 ms belongs to a different access attempt.
-enum sf7_kind { SF7_NONE, SF7_MSG3, SF7_SR, SF7_UL };
+// until the SR window expires or the current transfer ends.
+enum sf7_kind { SF7_NONE, SF7_MSG3, SF7_SR, SF7_UL, SF7_GRANT };
 static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
 {
     if (ra.msg3_due && ra.msg3_due == h)
         return SF7_MSG3;
     if (ra.ul_due && ra.ul_due == h)
         return SF7_UL;
+    if (ra.pending && rar_opportunity(h)) {
+        if (h + 3 < halves)
+            return SF7_GRANT;
+        ra.pending = false;
+        ra.deadlines++;
+    }
     if (ra.sr_until && h >= ra.sr_until) {
         ra.sr_expired++;
         ra.sr_until = 0;
@@ -149,6 +154,24 @@ static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
     return ra.sr_until && rar_opportunity(h) && h + 3 < halves ? SF7_SR : SF7_NONE;
 }
 
+// Both SR and continuation use the same PID (SF7). Toggle NDI only
+// for a new block. A synchronous non-adaptive retry needs no DCI.
+static bool schedule_block(playback *p, unsigned h, unsigned at, const char **reason)
+{
+    unsigned begin = esp_cpu_get_cycle_count();
+    *reason = "grant_late";
+    if (!grant_stage(p, !ra.ndi, at + S31_CPU_US(3900)))
+        return false;
+    unsigned cycles = esp_cpu_get_cycle_count() - begin;
+    if (cycles > ra.grant_max)
+        ra.grant_max = cycles;
+    ra.ndi = !ra.ndi;
+    ra.grant_ready = h + 1;
+    ra.sr_until = 0;
+    ra.pending = false;
+    ra.round = 0;
+    return true;
+}
 static bool listen_sf7(playback *p, const chipcell_rf_profile_t *profile, unsigned h, unsigned at, bool rf,
                        const char **reason, enum sf7_kind kind)
 {
@@ -204,17 +227,12 @@ static bool listen_sf7(playback *p, const chipcell_rf_profile_t *profile, unsign
             ra.sr_forced++;
         else
             return true;
-        unsigned begin = esp_cpu_get_cycle_count();
-        *reason = "grant_late";
-        if (!grant_stage(p, at + S31_CPU_US(3900)))
-            return false;
-        unsigned cycles = esp_cpu_get_cycle_count() - begin;
-        if (cycles > ra.grant_max)
-            ra.grant_max = cycles;
-        ra.grant_ready = h + 1;
-        ra.sr_until = 0;
-        return true;
+        ra.ndi = false;
+        ra.session_blocks = 0;
+        return schedule_block(p, h, at, reason);
     }
+    ra.job_round = ra.round;
+    ra.job_number = ra.session_blocks;
     msg3_collect(&capture.msg3, b, ra.lag16);
     // CPU0 only reads capture.msg3. CPU1 may restore bank B concurrently.
     ra.feedback_submit = esp_cpu_get_cycle_count();
@@ -242,16 +260,16 @@ static bool listen_sf7(playback *p, const chipcell_rf_profile_t *profile, unsign
 // SF9 has finished playing. Both banks are CPU-accessible for 136 us.
 // Commit one signed PHICH delta in the prepared SF1, then release A.
 // Never wait for the PDSCH renderer here. A late decode defaults to NACK.
-static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected)
+static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected, unsigned halves)
 {
     unsigned start = esp_cpu_get_cycle_count();
     unsigned budget = start - ra.feedback_submit;
     if (!ra.feedback_budget_min || budget < ra.feedback_budget_min)
         ra.feedback_budget_min = budget;
-    // Bits 31..2 identify the SF7 capture. Bits 1 and 0 separately
-    // authorize RRC setup and acknowledge the received transport block.
+    // Bits 31..3 identify the capture. Bit 0 = CRC, bit 1 = setup or
+    // another uplink grant, bit 2 = final cumulative RLC acknowledgement.
     unsigned decision = __atomic_load_n(&ra.feedback, __ATOMIC_ACQUIRE);
-    bool ready = (decision >> 2) == h;
+    bool ready = (decision >> 3) == h;
     bool ack = ready && (decision & 1);
     phich_apply(p, ack);
     unsigned used = esp_cpu_get_cycle_count() - start;
@@ -261,6 +279,26 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
     if (connected) {
         ra.ul_ack += ack;
         ra.ul_nack += !ack;
+        if (!ack) {
+            // A NACK retransmits at SF7 ten ms later. Never promise an
+            // ADC window during the full SIB2 restage or beyond playback.
+            if (ready && ra.round < 3 && (h + 2) % HALF_COUNT != 15 && h + 3 < halves) {
+                ra.round++;
+                ra.ul_due = h + 2;
+                ra.retries++;
+            } else
+                ra.stopped++;
+        } else if (decision & 4) {
+            // SF4 only in odd frames. Even frames need their full lead.
+            unsigned due = h + (h % 4 == 1 ? 1 : 3);
+            if (due < halves)
+                ra.status_due = due;
+            else
+                ra.deadlines++;
+        } else if ((decision & 2) && ra.session_blocks < SETUP_GRANTS)
+            ra.pending = true;
+        else
+            ra.stopped++;
         return;
     }
     ra.phich_ack += ack;
@@ -271,16 +309,19 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
 
 // SF4 takes the same bank as the SF3 preamble. Reserve this one
 // opportunity and the corresponding SF9 response together.
-static bool stage_setup(playback *p, unsigned h, unsigned at)
+static bool stage_setup(playback *p, unsigned h, unsigned at, bool status)
 {
     ra.setup_due = 0;
+    ra.status_due = 0;
     ra.setup_guard = h + 1;
-    if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE) || ra.setup_ready != h) {
+    if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE) ||
+        (status ? ra.status_ready != ra.ul_last : ra.setup_ready != h)) {
         ra.setup_late++;
         return false;
     }
     unsigned start = esp_cpu_get_cycle_count();
-    bool ok = setup_stage(p, &capture.rar, at + S31_CPU_US(3968 - 180));
+    unsigned deadline = at + S31_CPU_US(3968 - 180);
+    bool ok = status ? status_stage(p, &capture.rar, deadline) : setup_stage(p, &capture.rar, deadline);
     unsigned cycles = esp_cpu_get_cycle_count() - start;
     if (cycles > ra.setup_mix_max)
         ra.setup_mix_max = cycles;
@@ -349,13 +390,24 @@ static bool ra_finish(bool rf)
            "grant_max_cycles=%u\n",
            rf, ra.sr_windows, ra.sr_hits, ra.sr_forced, ra.sr_missed, ra.sr_expired, ra.sr_peak, ra.sr_max,
            ra.grants, ra.grant_max);
-    printf("UL rf=%u captures=%u missed=%u decoded=%u crc=%u ack=%u nack=%u dsp_max_cycles=%u\n", rf,
-           ra.ul_captures, ra.ul_missed, ra.ul_decoded, ra.ul_crc, ra.ul_ack, ra.ul_nack, ra.ul_max);
+    printf("UL rf=%u captures=%u missed=%u decoded=%u crc=%u ack=%u nack=%u forced=%u dsp_max_cycles=%u\n", rf,
+           ra.ul_captures, ra.ul_missed, ra.ul_decoded, ra.ul_crc, ra.ul_ack, ra.ul_nack,
+           ra.ul_forced, ra.ul_max);
     printf("UL_MAC bsr=%u last_lcg=%u last_index=%u srb1=%u first_amd=%u other=%u\n", ra.ul_bsr, ra.ul_group,
            ra.ul_index, ra.ul_srb, ra.ul_first, ra.ul_other);
+    // A short playback may end before the next eligible grant.
+    ra.deadlines += ra.pending;
+    connection_clear(&ra.rx);
+    memset(ra.history, 0, sizeof ra.history);
+    printf("RLC repeats=%u retries=%u stopped=%u boundary=%u dup=%u gap=%u invalid=%u overflow=%u status=%u "
+           "complete=%u attach=%u nas_bytes=%u\n",
+           ra.repeat_grants, ra.retries, ra.stopped, ra.deadlines, ra.duplicates, ra.gaps, ra.invalid,
+           ra.overflow, ra.status_played, ra.complete_count, ra.attach_count, ra.nas_size);
     if (ra.ul_captures != ra.ul_decoded ||
-        (!rf && (!ra.grants || ra.sr_missed || ra.ul_missed || ra.grants != ra.sr_windows ||
-                 ra.ul_captures != ra.grants || ra.ul_ack + ra.ul_nack != ra.grants)))
+        (!rf &&
+         (!ra.grants || !ra.status_played || ra.sr_missed || ra.ul_missed || ra.grants != ra.sr_windows + ra.repeat_grants ||
+          ra.ul_captures != ra.grants + ra.retries || ra.ul_ack + ra.ul_nack != ra.ul_captures ||
+          ra.ul_ack != ra.ul_crc + ra.ul_forced)))
         return false;
     if (!rf && (ra.phich_late || ra.setup_late || ra.setup_aborted || !ra.setup_played ||
                 ra.setup_played != ra.phich_ack || ra.phich_ack + ra.phich_nack != ra.msg3_captures))

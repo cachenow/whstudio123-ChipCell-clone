@@ -25,7 +25,7 @@ menu "ChipCell"
             The separate response option is required to answer a preamble.
 
     config CHIPCELL_RAR
-        bool "Single-UE access through the first scheduled uplink"
+        bool "Single-UE access through RRCConnectionSetupComplete"
         depends on CHIPCELL_PRACH
         default n
         help
@@ -33,6 +33,7 @@ menu "ChipCell"
             Dry runs use a synthetic RAPID to time the entire response path.
             With shielded TX enabled, a detected preamble may cause a phone
             to transmit Msg3. Return PHICH feedback and send Msg4 for a valid
-            connection request. Monitor scheduling requests and grant one
-            56-bit uplink block. Registration is unavailable.
+            connection request. Schedule 56-bit uplink blocks, combine
+            retransmissions and reassemble one initial SRB1 message.
+            Registration is unavailable.
 endmenu

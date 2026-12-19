@@ -140,6 +140,7 @@ bool replay(bool rf, unsigned halves)
             vTaskDelay(1);
         }
     }
+    unsigned next_idle = IDLE_HALF;
     unsigned peak = 0, copy_max = 0, tail_max = 0, done = 0, fill_max = 0;
     if (ok) {
         stage_lead(&p, 0);
@@ -176,9 +177,13 @@ bool replay(bool rf, unsigned halves)
                 // The SF1 containing the grant has actually finished.
                 ra.grant_ready = 0;
                 ra.grants++;
+                if (ra.session_blocks++)
+                    ra.repeat_grants++;
                 ra.ul_due = h + 1;
             }
-            bool occupied = ra.sr_until || ra.ul_due || kind == SF7_SR || kind == SF7_UL;
+            bool status = ra.status_due && ra.status_due == h;
+            bool occupied =
+                ra.sr_until || ra.ul_due || ra.pending || ra.status_due || kind == SF7_SR || kind == SF7_UL;
             bool setup = ra.setup_due && ra.setup_due == h;
             bool feedback = false;
             if (setup || occupied)
@@ -208,11 +213,18 @@ bool replay(bool rf, unsigned halves)
             unsigned tail_points = TAIL * PAGE;
             resume = false;
 #ifdef CONFIG_CHIPCELL_RAR
-            if (kind != SF7_NONE) {
+            if (kind == SF7_GRANT) {
+                if (!schedule_block(&p, h, at, &reason)) {
+                    ok = false;
+                    break;
+                }
+            } else if (kind != SF7_NONE) {
                 if (kind == SF7_MSG3)
                     ra.msg3_due = 0;
-                if (kind == SF7_UL)
+                if (kind == SF7_UL) {
                     ra.ul_due = 0;
+                    ra.ul_last = h;
+                }
                 unsigned captures = ra.msg3_captures + ra.ul_captures;
                 if (!listen_sf7(&p, &profile, h, at, rf, &reason, kind)) {
                     ok = false;
@@ -220,7 +232,8 @@ bool replay(bool rf, unsigned halves)
                 }
                 feedback = ra.msg3_captures + ra.ul_captures != captures && h + 1 < halves;
             }
-            if (setup ? stage_setup(&p, h, at) : (!occupied && stage_response(&p, h, at))) {
+            if ((setup || status) ? stage_setup(&p, h, at, status)
+                                  : (!occupied && stage_response(&p, h, at))) {
                 tail_points = RAR_POINTS;
                 resume = h + 1 < halves;
             }
@@ -240,9 +253,12 @@ bool replay(bool rf, unsigned halves)
             }
 #endif
             // Idle task gets a tick only in a measured slack window once per second.
-            if (h % 192 == IDLE_HALF &&
-                (int32_t)(at + S31_CPU_US(3968) - esp_cpu_get_cycle_count()) > (int)S31_CPU_US(1400))
+            // Continuous grants can occupy the same phase for a whole SDU.
+            if (h >= next_idle &&
+                (int32_t)(at + S31_CPU_US(3968) - esp_cpu_get_cycle_count()) > (int)S31_CPU_US(1400)) {
                 vTaskDelay(1);
+                next_idle = h + 192;
+            }
             reason = "tail_play";
             if (!play(at + S31_CPU_US(4000), 0xff000000, tail_points, rf, &peak,
                       resume ? GATE_HOLD : GATE_NORMAL)) {
@@ -252,8 +268,10 @@ bool replay(bool rf, unsigned halves)
 #ifdef CONFIG_CHIPCELL_PRACH
 #ifdef CONFIG_CHIPCELL_RAR
             if (feedback)
-                feedback_after_sf9(&p, h, kind == SF7_UL);
-            if (setup && tail_points == RAR_POINTS) {
+                feedback_after_sf9(&p, h, kind == SF7_UL, halves);
+            if (status && tail_points == RAR_POINTS)
+                ra.status_played++;
+            else if (setup && tail_points == RAR_POINTS) {
                 ra.setup_played++;
                 ra.sr_until = h + 16; // Msg4 configures at most eight SR attempts, 10 ms apart.
             } else if (tail_points == RAR_POINTS) {
@@ -290,7 +308,7 @@ bool replay(bool rf, unsigned halves)
             reason = "msg3_incomplete";
         else if (ra.phich_late || ra.setup_late || ra.setup_aborted || ra.setup_played != ra.phich_ack)
             reason = "msg4_incomplete";
-        else if (ra.sr_missed || ra.ul_missed || ra.grants != ra.ul_decoded)
+        else if (ra.sr_missed || ra.ul_missed || ra.grants + ra.retries != ra.ul_decoded)
             reason = "grant_incomplete";
 #endif
         ok = false;

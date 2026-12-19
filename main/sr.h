@@ -10,4 +10,4 @@ typedef struct {
 } sr_window;
 void sr_collect(sr_window *out, const volatile uint32_t *raw, int lag16);
 unsigned sr_score(const sr_window *in, int hz);
-bool grant_stage(playback *p, unsigned deadline);
+bool grant_stage(playback *p, bool ndi, unsigned deadline);

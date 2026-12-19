@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sr.h"
 #include "sr_sf7.h"
+#include "complete_sf.h"
 #include "msg3.h"
 #include "rar_tx.h"
 #include <math.h>
@@ -67,8 +68,9 @@ unsigned HOT sr_score(const sr_window *in, int hz)
     return (unsigned)(500.f * total + 0.5f);
 }
 
-bool grant_stage(playback *p, unsigned deadline)
+bool grant_stage(playback *p, bool ndi, unsigned deadline)
 {
     _Static_assert(sizeof grant_control == 2 * CONTROL_SAMPLES, "DCI size");
-    return grant_write(p, grant_control, deadline);
+    _Static_assert(sizeof grant_zero == sizeof grant_control, "NDI grant size");
+    return grant_write(p, ndi ? grant_control : grant_zero, deadline);
 }
