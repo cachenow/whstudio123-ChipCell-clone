@@ -131,11 +131,17 @@ void HOT msg3_collect(msg3_window *out, const volatile uint32_t *raw, int lag16)
     const int origin = FIRST - lag16;
     for (int l = 0; l < MSG3_SYMBOLS; l++) {
         int t = 960 * (l / 7) + 137 * (l % 7) + 10 - 2;
+        unsigned j = origin + ((t * 25 + 1) / 3);
+        unsigned phase = (t + 1) % 3;
         for (int k = 0; k < 128; k++) {
-            unsigned j = origin + ((t + k) * 25 + 1) / 3;
             uint32_t a = raw[j - 2], b = raw[j + 2];
             int i = (int)((a ^ 512) & 1023) + (int)((b ^ 512) & 1023) - 1024;
             int q = 1024 - (int)(((a >> 10) ^ 512) & 1023) - (int)(((b >> 10) ^ 512) & 1023);
+            j += 8;
+            if (++phase == 3) {
+                phase = 0;
+                ++j;
+            }
             out->iq[l][k] = (uint16_t)i | ((uint32_t)q << 16);
         }
     }
@@ -203,6 +209,32 @@ static unsigned HOT equalize(void)
     return score;
 }
 
+static inline iq sub(iq a, iq b) { return (iq){a.r - b.r, a.i - b.i}; }
+
+// Positive-sign radix 3, followed by a radix 2. Both six-point
+// transforms are unnormalised. Only the middle twiddles need a lookup.
+static inline void idft3(iq x, iq y, iq z, iq out[3])
+{
+    iq sum = add(y, z), diff = sub(y, z);
+    iq base = sub(x, scale(sum, .5f));
+    iq rot = {-0.86602540378f * diff.i, 0.86602540378f * diff.r};
+    out[0] = add(x, sum);
+    out[1] = add(base, rot);
+    out[2] = sub(base, rot);
+}
+static inline void idft6(const iq *x, int stride, iq *out, int step)
+{
+    iq even[3], odd[3];
+    idft3(x[0], x[2 * stride], x[4 * stride], even);
+    idft3(x[stride], x[3 * stride], x[5 * stride], odd);
+    odd[1] = mul(odd[1], (iq){.5f, .86602540378f});
+    odd[2] = mul(odd[2], (iq){-.5f, .86602540378f});
+    for (int k = 0; k < 3; k++) {
+        out[step * k] = add(even[k], odd[k]);
+        out[step * (k + 3)] = sub(even[k], odd[k]);
+    }
+}
+
 // 36-point inverse DFT split into 6 x 6. Normalisation is folded into
 // soft combining. The last UL symbol is an erasure in this short capture.
 static void HOT combine(int8_t *llr)
@@ -213,23 +245,23 @@ static void HOT combine(int8_t *llr)
         if (l == 3 || l == 10)
             continue;
         for (int a = 0; a < 6; a++)
-            for (int b = 0; b < 6; b++) {
-                iq sum = {0};
-                for (int k = 0; k < 6; k++)
-                    sum = add(sum, mul(W.grid[l][a + 6 * k], table(idft, 6 * ((k * b) % 6))));
-                W.tmp[6 * b + a] = scale(sum, 1.f / 16384);
-            }
+            idft6(W.grid[l] + a, 6, W.tmp + a, 6);
+        for (int b = 0; b < 6; b++) {
+            iq *row = W.tmp + 6 * b;
+            if (b)
+                for (int a = 1; a < 6; a++)
+                    row[a] = mul(row[a], scale(table(idft, a * b), 1.f / 16384));
+            idft6(row, 1, W.grid[l] + b, 6);
+        }
         for (int j = 0; j < 36; j++) {
-            iq sum = {0};
-            for (int a = 0; a < 6; a++)
-                sum = add(sum, mul(W.tmp[6 * (j % 6) + a], table(idft, (a * j) % 36)));
+            iq sum = W.grid[l][j];
             int i = soft_map[bit++], q = soft_map[bit++];
             W.llr[(i > 0 ? i : -i) - 1] += i > 0 ? sum.r : -sum.r;
             W.llr[(q > 0 ? q : -q) - 1] += q > 0 ? sum.i : -sum.i;
         }
     }
     for (int i = 0; i < 252; i++) {
-        int v = lroundf(W.llr[i] * (8.f / (4.24264069f * 16384)));
+        int v = lroundf(W.llr[i] * (8.f / 4.24264069f));
         llr[i] = clip(v);
     }
 }
