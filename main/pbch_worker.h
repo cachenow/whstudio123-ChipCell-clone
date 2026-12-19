@@ -55,6 +55,8 @@ static ra_state ra;
 static union {
     prach_window prach;
 #ifdef CONFIG_CHIPCELL_RAR
+    // PRACH -> CPU0 renders RAR in place -> CPU1 mixes it -> later Msg3.
+    rar_window rar;
     msg3_window msg3;
 #endif
 } capture __attribute__((aligned(64)));
@@ -115,7 +117,7 @@ static void process_ra(unsigned half)
         } else {
             msg = ra.hits[(ra.detections - 1) % 16].rar;
         }
-        if (rar_render(msg))
+        if (rar_render(&capture.rar, msg))
             ra.ready_half = half + 1;
         unsigned cycles = esp_cpu_get_cycle_count() - begin;
         if (cycles > ra.render_max)

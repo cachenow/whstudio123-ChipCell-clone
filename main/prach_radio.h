@@ -203,7 +203,7 @@ static bool stage_response(playback *p, unsigned half, unsigned at)
     if (ra.processed_half != half || ra.ready_half != half)
         return false;
     unsigned begin = esp_cpu_get_cycle_count();
-    bool ok = rar_stage(p, deadline);
+    bool ok = rar_stage(p, &capture.rar, deadline);
     unsigned elapsed = esp_cpu_get_cycle_count() - begin;
     if (elapsed > ra.mix_max)
         ra.mix_max = elapsed;

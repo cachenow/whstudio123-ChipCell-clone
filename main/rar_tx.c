@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rar_tx.h"
 #include "rar_sf9.h"
-#include "fft128.h"
+#include "rx_scratch.h"
 #include <math.h>
 #include <string.h>
 #ifdef ESP_PLATFORM
@@ -13,9 +13,7 @@
 
 // CPU0 produces 12 low-rate symbols after correlation. CPU1 consumes
 // them only for this same frame. LTE symbols 0 and 1 carry the DCI.
-enum { MASK_BYTES = 104, START = 275, N = 1920 - START };
-static int16_t data[N + 1][2];
-static iq bins[128], time_iq[128];
+enum { MASK_BYTES = 104 };
 _Static_assert(sizeof(rar_masks) == 12 * MASK_BYTES && sizeof(rar_base) == 4584, "SF9 table mismatch");
 _Static_assert(RAR_RNTI == 4 && RAR_LAB_CRNTI == 0x1234 && RAR_SF == 9, "regenerate RAR tables");
 
@@ -26,7 +24,7 @@ static inline float component(const uint8_t *bits, int bit)
     return (bits[bit / 8] & (128u >> (bit % 8))) ? -RAR_SCALE : RAR_SCALE;
 }
 
-bool rar_render(const uint8_t pdu[RAR_BYTES])
+bool rar_render(rar_window *out, const uint8_t pdu[RAR_BYTES])
 {
     unsigned id = pdu[0] & 63;
     unsigned ta = (pdu[1] << 4) | (pdu[2] >> 4);
@@ -53,7 +51,10 @@ bool rar_render(const uint8_t pdu[RAR_BYTES])
     // Start after two control symbols at 1.92 Msps. Carry phase from
     // the half-frame epoch, including SF5..8, into the first CP sample.
     uint32_t step = (uint32_t)llround(tx_hz() * (4294967296.0 / 1920000));
-    uint32_t phase = (7680u + START) * step;
+    uint32_t phase = (7680u + RAR_START) * step;
+    // The correlation has finished. Clear all inactive bins once, including DC.
+    iq *bins = scratch.ul.input, *time_iq = scratch.ul.bins;
+    memset(bins, 0, sizeof scratch.ul.input);
     int bit = 0, n = 0;
     for (int l = 2; l < 14; l++) {
         bool crs = l == 4 || l == 7 || l == 11;
@@ -71,18 +72,18 @@ bool rar_render(const uint8_t pdu[RAR_BYTES])
         for (int k = -(l == 7 ? 10 : 9); k < 128; k++) {
             int i = (int)(time_iq[k & 127].r * 16);
             int q = (int)(-time_iq[k & 127].i * 16);
-            rar_rotate(data[n], i, q, phase);
+            rar_rotate(out->iq16[n], i, q, phase);
             phase += step;
             n++;
         }
     }
-    data[N][0] = data[N][1] = 0;
-    return bit == 828 && n == N;
+    out->iq16[RAR_IQ][0] = out->iq16[RAR_IQ][1] = 0;
+    return bit == 828 && n == RAR_IQ;
 }
 
-bool HOT rar_stage(playback *p, uint32_t deadline)
+bool HOT rar_stage(playback *p, const rar_window *in, uint32_t deadline)
 {
     // Even an aborted mix invalidates every delta-update assumption.
     p->dirty_tail = true;
-    return rar_mix(p->b, rar_base, data, deadline);
+    return rar_mix(p->b, rar_base, in->iq16, deadline);
 }
