@@ -115,7 +115,11 @@ esp_err_t chipcell_rf_init(chipcell_rf_profile_t *p)
     phy_pbus_xpd_rx_on(1);
     phy_set_rxclk_en(1);
     phy_set_txclk_en(0);
+#ifdef CONFIG_CHIPCELL_PRACH
+    force_rx_gain(1, 45, 0);
+#else
     force_rx_gain(1, 10, 0);
+#endif
     if (tune_lte_carrier("RX") != ESP_OK) {
         chipcell_rf_off();
         return ESP_FAIL;
@@ -141,6 +145,16 @@ esp_err_t chipcell_rf_init(chipcell_rf_profile_t *p)
               (REG_READ(0x20109018) & ~0xffffffu) | 24 | (25 << 6) | (26 << 12) | (27 << 18) | BIT(24));
     REG_WRITE(0x2010900c, 0);
     REG_WRITE(HP_SYSTEM_TCM_DATA_DUMP_CTRL_REG, 0);
+#ifdef CONFIG_CHIPCELL_PRACH
+    p->rx_clock = REG_READ(0x20109c04);
+    p->rx_gain = REG_READ(0x2010702c);
+    p->rx_request = REG_READ(0x20100890) & 0xf00;
+    for (unsigned i = 0; i < p->count; i++) {
+        uint32_t c = p->tx_commands[i];
+        uint32_t v = phy_pbus_rd((c >> 2) & 15, (c >> 15) & 3);
+        p->rx_commands[i] = (c & ~0x7fc0u) | ((v << 6) & 0x7fc0u);
+    }
+#endif
     apply_tx_operating_point(p);
     printf("RF_TX_GAIN analog=%u digital_signed=%d filter=narrow codes=%u/%u tx_prepare_ctrl=0x%08lx "
            "actual_dbm=uncalibrated\n",

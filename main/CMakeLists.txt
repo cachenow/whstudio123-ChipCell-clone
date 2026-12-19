@@ -3,4 +3,7 @@ idf_component_register(
          "../radio/rf_profile.c" "../radio/rf_copy.c" "../radio/rf_copy.S"
     INCLUDE_DIRS "." "../radio" "waveform"
     REQUIRES esp_eth esp_netif esp_event esp_system esp_wifi esp_phy nvs_flash esp_timer esp_hw_support heap)
+if(CONFIG_CHIPCELL_PRACH)
+    target_sources(${COMPONENT_LIB} PRIVATE "prach.c")
+endif()
 target_compile_options(${COMPONENT_LIB} PRIVATE -O3)

@@ -190,6 +190,13 @@ void stage_lead(playback *p, unsigned half)
     }
 }
 
+// The ADC overwrote bank B. Delta updates would leave stale uplink
+// samples in the downlink, including pages that should contain zeros.
+void HOT restore_tail(playback *p, unsigned half)
+{
+    fill(p->b, schedule + (half % HALF_COUNT) * HALF + 500, TAIL, NULL, false);
+}
+
 void stage_tail(playback *p, unsigned half)
 {
     const uint16_t *ids = schedule + (half % HALF_COUNT) * HALF;

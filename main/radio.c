@@ -62,7 +62,7 @@ static bool IRAM_ATTR play(uint32_t when, unsigned mask, unsigned points, bool r
            elapsed <= S31_CPU_NATIVE(points) + S31_CPU_US(20);
 }
 
-static void prepare_tx(const chipcell_rf_profile_t *profile)
+static void select_tx(const chipcell_rf_profile_t *profile)
 {
     for (unsigned i = 0; i < profile->count; i++) {
         uint32_t c = profile->tx_commands[i];
@@ -72,10 +72,12 @@ static void prepare_tx(const chipcell_rf_profile_t *profile)
     REG_WRITE(0x20109c04, profile->tx_clock);
     REG_CLR_BIT(0x201070dc, BIT(16));
     REG_WRITE(0x20100890, (REG_READ(0x20100890) & ~0xf00u) | 0xa00u);
-    esp_rom_delay_us(40);
 }
 
 #include "pbch_worker.h"
+#ifdef CONFIG_CHIPCELL_PRACH
+#include "prach_radio.h"
+#endif
 
 bool replay(bool rf, unsigned halves)
 {
@@ -89,6 +91,14 @@ bool replay(bool rf, unsigned halves)
         puts("PLAY reason=precondition ok=0");
         return false;
     }
+#ifdef CONFIG_CHIPCELL_PRACH
+    enum { IDLE_HALF = 9 };
+    unsigned submitted = 0;
+    prach_init();
+    ra = (ra_state){0};
+#else
+    enum { IDLE_HALF = 10 };
+#endif
     chipcell_rf_profile_t profile = {0};
     playback p;
 #ifdef CONFIG_CHIPCELL_SHIELDED_TX
@@ -105,6 +115,13 @@ bool replay(bool rf, unsigned halves)
     if (!rf) {
         for (int n = 0; n < HALF_COUNT && ok; n++) {
             stage(&p, n);
+#ifdef CONFIG_CHIPCELL_PRACH
+            if (n % 4 == 2) {
+                for (unsigned j = 0; j < TAIL * PAGE; j++)
+                    p.b[j] = ~p.b[j];
+                restore_tail(&p, n);
+            }
+#endif
             reason = "readback";
             ok = verify(&p, n) && (tx_hz() != DIGEST_HZ || bank_digest(&p) == expected_digest[n]);
             if (!ok)
@@ -115,8 +132,10 @@ bool replay(bool rf, unsigned halves)
     unsigned peak = 0, copy_max = 0, tail_max = 0, done = 0, fill_max = 0;
     if (ok) {
         stage_lead(&p, 0);
-        if (rf)
-            prepare_tx(&profile);
+        if (rf) {
+            select_tx(&profile);
+            esp_rom_delay_us(40);
+        }
         unsigned at = esp_cpu_get_cycle_count() + S31_CPU_US(100);
         for (unsigned h = 0; h < halves; h++, at += S31_CPU_US(5000)) {
             reason = "lead_play";
@@ -135,7 +154,13 @@ bool replay(bool rf, unsigned halves)
             }
             unsigned begin = esp_cpu_get_cycle_count();
             unsigned released = begin;
-            stage_tail(&p, h);
+#ifdef CONFIG_CHIPCELL_PRACH
+            // The next lead in odd SFNs needs only nine cold pages.
+            // Even SFNs can require 126, so keep their staging window intact.
+            bool listen = h % 4 == 2;
+            if (!listen)
+#endif
+                stage_tail(&p, h);
             unsigned spent = esp_cpu_get_cycle_count() - begin;
             if (spent > tail_max)
                 tail_max = spent;
@@ -162,8 +187,14 @@ bool replay(bool rf, unsigned halves)
                 ok = false;
                 break;
             }
+#ifdef CONFIG_CHIPCELL_PRACH
+            if (listen && !listen_sf3(&p, &profile, h, at, rf, &reason)) {
+                ok = false;
+                break;
+            }
+#endif
             // Idle task gets a tick only in a measured slack window once per second.
-            if (h % 200 == 10 &&
+            if (h % 200 == IDLE_HALF &&
                 (int32_t)(at + S31_CPU_US(3968) - esp_cpu_get_cycle_count()) > (int)S31_CPU_US(1400))
                 vTaskDelay(1);
             reason = "tail_play";
@@ -171,6 +202,16 @@ bool replay(bool rf, unsigned halves)
                 ok = false;
                 break;
             }
+#ifdef CONFIG_CHIPCELL_PRACH
+            if (listen && ra.captures > submitted) {
+                reason = "prach_submit";
+                if (!submit_ra(h)) {
+                    ok = false;
+                    break;
+                }
+                submitted++;
+            }
+#endif
             done++;
         }
     }
@@ -180,6 +221,12 @@ bool replay(bool rf, unsigned halves)
         REG_WRITE(0x20100890, (REG_READ(0x20100890) & ~0xc00u) | 0x800u);
         chipcell_rf_off();
     }
+#ifdef CONFIG_CHIPCELL_PRACH
+    if (!ra_finish(rf) && ok) {
+        reason = ra.skipped ? "prach_skipped" : "prach_drain";
+        ok = false;
+    }
+#endif
     if (!ok)
         failed = true;
     printf(

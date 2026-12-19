@@ -15,4 +15,12 @@ menu "ChipCell"
             after a reference lock and successful rehearsal. Every power-on
             or external reset can start another run. The board cannot sense
             whether the RF path is isolated.
+
+    config CHIPCELL_PRACH
+        bool "Listen for LTE random access preambles in odd radio frames"
+        default n
+        help
+            Rehearse ADC timing, bank restoration and correlation in dry
+            runs. In a shielded broadcast, also capture SF3 every 20 ms.
+            This experiment cannot transmit a random access response.
 endmenu

@@ -24,6 +24,7 @@ void render_pbch(unsigned sfn);
 void overlay(playback *p);
 void stage_base(playback *p, unsigned half);
 void stage_lead(playback *p, unsigned half);
+void restore_tail(playback *p, unsigned half);
 void stage_tail(playback *p, unsigned half);
 static inline void stage(playback *p, unsigned half)
 {

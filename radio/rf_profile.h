@@ -10,6 +10,7 @@ typedef struct {
     uint32_t tx_power_ctrl;
     unsigned count;
     uint32_t tx_commands[12];
+    uint32_t rx_commands[12], rx_clock, rx_gain, rx_request;
 } chipcell_rf_profile_t;
 esp_err_t chipcell_rf_init(chipcell_rf_profile_t *profile);
 void chipcell_rf_off(void);
