@@ -7,7 +7,7 @@
 // before security activation. Consume CEs before an optional SRB1 SDU.
 // Only metadata survives the call. Never log or retain subscriber data.
 typedef struct {
-    unsigned bsr, group, index, srb_bytes, first_amd;
+    unsigned bsr, group, index, srb_bytes, offset, first_amd;
 } first_ul;
 
 static inline bool first_ul_parse(const uint8_t mac[7], first_ul *out)
@@ -63,6 +63,7 @@ static inline bool first_ul_parse(const uint8_t mac[7], first_ul *out)
             return false;
         const uint8_t *rlc = mac + hdr + ce;
         parsed.srb_bytes = len;
+        parsed.offset = hdr + ce;
         // AMD, RF=0, FI starts at an SDU boundary, E=0, SN=0.
         // The first PDCP control-plane PDU has sequence number zero.
         parsed.first_amd = len >= 3 && (rlc[0] & 0xd7) == 0x80 && !rlc[1] && !rlc[2];
