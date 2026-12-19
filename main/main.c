@@ -8,6 +8,7 @@
 #include "cpu_cycles.h"
 #include "replay.h"
 #include "startup.h"
+#include "ethernet.h"
 
 static bool clock_ok(void)
 {
@@ -66,6 +67,11 @@ static void radio_task(void *unused)
 
 void app_main(void)
 {
+#ifdef CONFIG_CHIPCELL_ETHERNET
+    esp_err_t err = ethernet_start();
+    if (err != ESP_OK)
+        printf("ETH init_failed=%s\n", esp_err_to_name(err));
+#endif
     if (xTaskCreatePinnedToCore(radio_task, "chipcell", 8192, NULL, 8, NULL, 1) != pdPASS)
         puts("ChipCell state=no_task_memory rf=off");
 }

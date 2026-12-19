@@ -1,4 +1,11 @@
 menu "ChipCell"
+    config CHIPCELL_ETHERNET
+        bool "Wired IPv4 uplink on the Function-CoreBoard-1 (YT8531)"
+        default y
+        help
+            Start RGMII Ethernet and a DHCP client. Disable this on boards
+            with a different PHY or pin assignment.
+
     config CHIPCELL_SHIELDED_TX
         bool "Enable a single 60-second broadcast on boot (shielded lab only)"
         default n
