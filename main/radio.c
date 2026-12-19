@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Finite hardware playback. Both banks are CPU owned while staging.
 #include <stdio.h>
+#include <string.h>
 #include "esp_attr.h"
 #include "esp_cpu.h"
 #include "esp_rom_sys.h"
@@ -18,11 +19,14 @@
 #define BANK HP_SYSTEM_TCM_DATA_DUMP_CTRL_REG
 extern void phy_pbus_force_test(unsigned, unsigned, unsigned);
 
-static bool IRAM_ATTR play(uint32_t when, unsigned mask, unsigned points, bool rf, unsigned *peak)
+// Only a paired SF9 -> SF0 handoff keeps the TX gate active between banks.
+enum gate_mode { GATE_NORMAL, GATE_HOLD, GATE_RESUME };
+static bool IRAM_ATTR play(uint32_t when, unsigned mask, unsigned points, bool rf, unsigned *peak,
+                           enum gate_mode gate)
 {
     // Gate the calibrated transmitter only for finite windows. The setup
     // lead comes from the older TDD probe. All targets use the original epoch.
-    if (rf) {
+    if (rf && gate != GATE_RESUME) {
         while ((int32_t)(esp_cpu_get_cycle_count() - (when - S31_CPU_US(32))) < 0) {
         }
         if ((int32_t)(esp_cpu_get_cycle_count() - (when - S31_CPU_US(20))) > 0)
@@ -56,7 +60,8 @@ static bool IRAM_ATTR play(uint32_t when, unsigned mask, unsigned points, bool r
     if (rf) {
         REG_WRITE(PLAY, 0);
         REG_WRITE(BANK, 0);
-        REG_WRITE(0x20100890, (REG_READ(0x20100890) & ~0xc00u) | 0x800u);
+        if (gate != GATE_HOLD)
+            REG_WRITE(0x20100890, (REG_READ(0x20100890) & ~0xc00u) | 0x800u);
     }
     return elapsed + S31_CPU_US(3) >= S31_CPU_NATIVE(points) &&
            elapsed <= S31_CPU_NATIVE(points) + S31_CPU_US(20);
@@ -96,6 +101,11 @@ bool replay(bool rf, unsigned halves)
     unsigned submitted = 0;
     prach_init();
     ra = (ra_state){0};
+#ifdef CONFIG_CHIPCELL_RAR
+    memset(rar_statuses, 0, sizeof rar_statuses);
+    rar_tx_init();
+    ra.rehearse = !rf;
+#endif
 #else
     enum { IDLE_HALF = 10 };
 #endif
@@ -137,9 +147,10 @@ bool replay(bool rf, unsigned halves)
             esp_rom_delay_us(40);
         }
         unsigned at = esp_cpu_get_cycle_count() + S31_CPU_US(100);
+        bool resume = false;
         for (unsigned h = 0; h < halves; h++, at += S31_CPU_US(5000)) {
             reason = "lead_play";
-            if (!play(at, 0x00ff0000, LEAD * PAGE, rf, &peak)) {
+            if (!play(at, 0x00ff0000, LEAD * PAGE, rf, &peak, resume ? GATE_RESUME : GATE_NORMAL)) {
                 ok = false;
                 break;
             }
@@ -179,6 +190,14 @@ bool replay(bool rf, unsigned halves)
             spent = esp_cpu_get_cycle_count() - begin;
             if (spent > copy_max)
                 copy_max = spent;
+            unsigned tail_points = TAIL * PAGE;
+            resume = false;
+#ifdef CONFIG_CHIPCELL_RAR
+            if (stage_response(&p, h, at)) {
+                tail_points = RAR_POINTS;
+                resume = h + 1 < halves;
+            }
+#endif
             unsigned fill = esp_cpu_get_cycle_count() - released;
             if (fill > fill_max)
                 fill_max = fill;
@@ -198,11 +217,18 @@ bool replay(bool rf, unsigned halves)
                 (int32_t)(at + S31_CPU_US(3968) - esp_cpu_get_cycle_count()) > (int)S31_CPU_US(1400))
                 vTaskDelay(1);
             reason = "tail_play";
-            if (!play(at + S31_CPU_US(4000), 0xff000000, TAIL * PAGE, rf, &peak)) {
+            if (!play(at + S31_CPU_US(4000), 0xff000000, tail_points, rf, &peak,
+                      resume ? GATE_HOLD : GATE_NORMAL)) {
                 ok = false;
                 break;
             }
 #ifdef CONFIG_CHIPCELL_PRACH
+#ifdef CONFIG_CHIPCELL_RAR
+            if (tail_points == RAR_POINTS) {
+                record_response(h, RAR_PLAYED);
+                ra.played++;
+            }
+#endif
             if (listen && ra.captures > submitted) {
                 reason = "prach_submit";
                 if (!submit_ra(h)) {
@@ -224,6 +250,10 @@ bool replay(bool rf, unsigned halves)
 #ifdef CONFIG_CHIPCELL_PRACH
     if (!ra_finish(rf) && ok) {
         reason = ra.skipped ? "prach_skipped" : "prach_drain";
+#ifdef CONFIG_CHIPCELL_RAR
+        if (!rf && ra.played != ra.planned)
+            reason = "rar_rehearsal";
+#endif
         ok = false;
     }
 #endif

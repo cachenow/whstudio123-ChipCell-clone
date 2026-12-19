@@ -6,4 +6,7 @@ idf_component_register(
 if(CONFIG_CHIPCELL_PRACH)
     target_sources(${COMPONENT_LIB} PRIVATE "prach.c")
 endif()
+if(CONFIG_CHIPCELL_RAR)
+    target_sources(${COMPONENT_LIB} PRIVATE "rar_tx.c")
+endif()
 target_compile_options(${COMPONENT_LIB} PRIVATE -O3)

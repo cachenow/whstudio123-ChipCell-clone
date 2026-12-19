@@ -126,6 +126,39 @@ static bool submit_ra(unsigned h)
     return false;
 }
 
+#ifdef CONFIG_CHIPCELL_RAR
+// Called only after the next lead has been prepared. The default SF9
+// remains valid until CPU0 publishes a positive result for this very half.
+static bool stage_response(playback *p, unsigned half, unsigned at)
+{
+    if (!rar_opportunity(half))
+        return false;
+    ra.planned++;
+    // Leave 180 us for a full bank restore in case the mix runs long.
+    unsigned deadline = at + S31_CPU_US(3968 - 180);
+    while (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE)) {
+        if ((int32_t)(esp_cpu_get_cycle_count() - (at + S31_CPU_US(1700))) >= 0) {
+            record_response(half, RAR_LATE);
+            ra.late++;
+            return false;
+        }
+    }
+    if (ra.processed_half != half || ra.ready_half != half)
+        return false;
+    unsigned begin = esp_cpu_get_cycle_count();
+    bool ok = rar_stage(p, deadline);
+    unsigned elapsed = esp_cpu_get_cycle_count() - begin;
+    if (elapsed > ra.mix_max)
+        ra.mix_max = elapsed;
+    if (!ok) {
+        record_response(half, RAR_ABORTED);
+        ra.aborted++;
+        restore_tail(p, half);
+    }
+    return ok;
+}
+#endif
+
 static bool ra_finish(bool rf)
 {
     for (unsigned i = 0; i < 20 && __atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE); i++)
@@ -136,16 +169,22 @@ static bool ra_finish(bool rf)
            "adc_words=%u lag_max_cycles=%u restore_max_cycles=%u dsp_max_cycles=%u\n",
            rf, ra.captures, ra.skipped, ra.complete, ra.detections, ra.strongest, ra.clip_max, ra.count,
            ra.lag_max, ra.restore_max, ra.detect_max);
+#ifdef CONFIG_CHIPCELL_RAR
+    printf("RAR rf=%u slots=%u late=%u aborted=%u played=%u render_max_cycles=%u mix_max_cycles=%u\n", rf,
+           ra.planned, ra.late, ra.aborted, ra.played, ra.render_max, ra.mix_max);
+    if (!rf && (ra.played != ra.planned || ra.planned == 0))
+        return false;
+#endif
     if (rf) {
         unsigned first = ra.detections > 16 ? ra.detections - 16 : 0;
         for (unsigned i = first; i < ra.detections; i++) {
             unsigned j = i % 16;
             const uint8_t *msg = ra.hits[j].rar;
             printf("PRACH_HIT half=%u sfn=%u sf=3 id=%d delay16=%d peak_mean=%u "
-                   "rar_preview=%02x%02x%02x%02x%02x%02x%02x ra_rnti=%u planned_sf=%u sent=0\n",
+                   "rar_pdu=%02x%02x%02x%02x%02x%02x%02x ra_rnti=%u planned_sf=%u response=%s\n",
                    ra.hits[j].half, ra.hits[j].half / 2 % 1024, ra.hits[j].id, ra.hits[j].delay,
-                   ra.hits[j].ratio, msg[0], msg[1], msg[2], msg[3], msg[4], msg[5], msg[6], RAR_RNTI,
-                   RAR_SF);
+                   ra.hits[j].ratio, msg[0], msg[1], msg[2], msg[3], msg[4], msg[5], msg[6], RAR_RNTI, RAR_SF,
+                   response_status(ra.hits[j].half));
         }
     }
     return ra.complete == ra.captures && !ra.skipped;

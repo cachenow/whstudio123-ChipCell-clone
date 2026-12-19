@@ -22,5 +22,15 @@ menu "ChipCell"
         help
             Rehearse ADC timing, bank restoration and correlation in dry
             runs. In a shielded broadcast, also capture SF3 every 20 ms.
-            This experiment cannot transmit a random access response.
+            The separate response option is required to answer a preamble.
+
+    config CHIPCELL_RAR
+        bool "Rehearse SF9 responses and answer detected preambles in shielded TX"
+        depends on CHIPCELL_PRACH
+        default n
+        help
+            Enable a single-user, fixed-grant random access response.
+            Dry runs use a synthetic RAPID to time the entire response path.
+            With shielded TX enabled, a detected preamble may cause a phone
+            to transmit Msg3. There is no Msg3 decoder or registration yet.
 endmenu
