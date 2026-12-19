@@ -8,6 +8,8 @@ enum {
     HALF = 625,
     LEAD = 153,
     TAIL = 108,
+    PHICH_START = 16000,
+    PHICH_SAMPLES = 1152,
     HALF_COUNT = 16,
     // Never consume memory in the ROM stack or above the RF reservation.
     A_WORDS = 32768,
@@ -16,7 +18,7 @@ enum {
 typedef struct {
     uint32_t *a, *b;
     unsigned cached;
-    bool dirty_tail;
+    bool dirty_tail, dirty_phich;
 } playback;
 int tx_hz(void);
 bool set_tx_hz(int hz);

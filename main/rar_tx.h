@@ -11,6 +11,11 @@ typedef struct {
     int16_t iq16[RAR_IQ + 1][2];
 } rar_window;
 void rar_tx_init(void);
+// Both localized grants use PRBs 11..13 and the same 128-point IFFT.
+bool setup_render(rar_window *out, const uint8_t identity[6]);
+bool setup_stage(playback *p, const rar_window *in, uint32_t deadline);
+void phich_prepare(const int8_t *delta);
+void phich_apply(playback *p, bool ack);
 bool rar_render(rar_window *out, const uint8_t pdu[RAR_BYTES]);
 // CPU1 may abandon the mix at a 128-sample boundary to recover SF9.
 bool rar_stage(playback *p, const rar_window *in, uint32_t deadline);

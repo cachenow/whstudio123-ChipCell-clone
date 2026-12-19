@@ -194,6 +194,13 @@ void stage_base(playback *p, unsigned half)
 {
     const uint16_t *ids = schedule + (half % HALF_COUNT) * HALF;
     fill(p->a, ids, LEAD, half % HALF_COUNT ? ids - HALF : 0, half & 1);
+#ifdef CONFIG_CHIPCELL_RAR
+    if (p->dirty_phich) {
+        // Delta staging must not retain the previous UE feedback.
+        fill(p->a + PHICH_START, ids + PHICH_START / PAGE, PHICH_SAMPLES / PAGE, NULL, false);
+        p->dirty_phich = false;
+    }
+#endif
 }
 
 void stage_lead(playback *p, unsigned half)
@@ -245,6 +252,46 @@ bool verify(const playback *p, unsigned half)
 }
 
 #ifdef CONFIG_CHIPCELL_RAR
+// TDD configuration 1: SF7 PUSCH -> SF1 PHICH, four subframes later.
+// Only the first DwPTS symbol is affected. Pre-rotate once so the CRC
+// decision can be taken after playing SF9, without fetching flash.
+_Static_assert(PHICH_START % PAGE == 0 && PHICH_SAMPLES % PAGE == 0 &&
+                   PHICH_START + PHICH_SAMPLES <= LEAD * PAGE,
+               "PHICH bank A");
+static int8_t feedback[PHICH_SAMPLES][2] __attribute__((aligned(16)));
+void phich_prepare(const int8_t *delta)
+{
+    uint32_t phase = PHICH_START * increment;
+    for (unsigned j = 0; j < PHICH_SAMPLES; j++, phase += increment) {
+        int i = delta[2 * j], q = delta[2 * j + 1];
+        if (increment) {
+            const int16_t *v = lut[phase >> 22];
+            feedback[j][0] = (i * v[0] - q * v[1] + 8192) >> 14;
+            feedback[j][1] = (i * v[1] + q * v[0] + 8192) >> 14;
+        } else {
+            feedback[j][0] = i;
+            feedback[j][1] = q;
+        }
+    }
+}
+void HOT phich_apply(playback *p, bool ack)
+{
+    p->dirty_phich = true;
+    int sign = ack ? 1 : -1;
+    uint32_t *dst = p->a + PHICH_START;
+#pragma GCC unroll 4
+    for (unsigned j = 0; j < PHICH_SAMPLES; j++) {
+        uint32_t v = dst[j];
+        int i = (int)((v ^ 512) & 1023) - 512 + sign * feedback[j][0];
+        int q = (int)(((v >> 10) ^ 512) & 1023) - 512 + sign * feedback[j][1];
+#ifndef ESP_PLATFORM
+        if (i > 511 || i < -512 || q > 511 || q < -512)
+            __builtin_trap();
+#endif
+        dst[j] = pack(i, q);
+    }
+}
+
 // Q4 input retains precision through rotation at 1.92 Msps.
 void HOT rar_rotate(int16_t *out, int i, int q, uint32_t phase)
 {

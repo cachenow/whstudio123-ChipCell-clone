@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rar_tx.h"
 #include "rar_sf9.h"
+#include "setup_sf4.h"
 #include "rx_scratch.h"
 #include <math.h>
 #include <string.h>
@@ -17,12 +18,21 @@ enum { MASK_BYTES = 104 };
 _Static_assert(sizeof(rar_masks) == 12 * MASK_BYTES && sizeof(rar_base) == 4584, "SF9 table mismatch");
 _Static_assert(RAR_RNTI == 4 && RAR_LAB_CRNTI == 0x1234 && RAR_SF == 9, "regenerate RAR tables");
 
-void rar_tx_init(void) { fft128_init(); }
+_Static_assert(sizeof(setup_masks) == 49 * MASK_BYTES && sizeof(setup_base) == sizeof(rar_base) &&
+                   sizeof(phich_delta) == 2 * PHICH_SAMPLES,
+               "Msg4 profile");
+void rar_tx_init(void)
+{
+    fft128_init();
+    phich_prepare(phich_delta);
+}
 
 static inline float component(const uint8_t *bits, int bit)
 {
     return (bits[bit / 8] & (128u >> (bit % 8))) ? -RAR_SCALE : RAR_SCALE;
 }
+
+static bool render(rar_window *out, const uint8_t *bits);
 
 bool rar_render(rar_window *out, const uint8_t pdu[RAR_BYTES])
 {
@@ -48,8 +58,27 @@ bool rar_render(rar_window *out, const uint8_t pdu[RAR_BYTES])
             for (int k = 0; k < MASK_BYTES; k++)
                 bits[k] ^= rar_masks[(1 + i) * MASK_BYTES + k];
 
+    return render(out, bits);
+}
+
+// DL-SCH, 144 bits. Two padding subheaders, contention resolution CE,
+// then an eight-byte RRCConnectionSetup on CCCH. Only the six CE bytes
+// change. Each mask corresponds to one input bit, LSB first per byte.
+bool setup_render(rar_window *out, const uint8_t identity[6])
+{
+    uint8_t bits[MASK_BYTES];
+    memcpy(bits, setup_masks, sizeof bits);
+    for (unsigned i = 0; i < 48; i++)
+        if (identity[i / 8] & (1u << (i % 8)))
+            for (int k = 0; k < MASK_BYTES; k++)
+                bits[k] ^= setup_masks[(1 + i) * MASK_BYTES + k];
+    return render(out, bits);
+}
+
+static bool render(rar_window *out, const uint8_t *bits)
+{
     // Start after two control symbols at 1.92 Msps. Carry phase from
-    // the half-frame epoch, including SF5..8, into the first CP sample.
+    // the half-frame epoch, including the first four subframes, into the first CP sample.
     uint32_t step = (uint32_t)llround(tx_hz() * (4294967296.0 / 1920000));
     uint32_t phase = (7680u + RAR_START) * step;
     // The correlation has finished. Clear all inactive bins once, including DC.
@@ -86,4 +115,10 @@ bool HOT rar_stage(playback *p, const rar_window *in, uint32_t deadline)
     // Even an aborted mix invalidates every delta-update assumption.
     p->dirty_tail = true;
     return rar_mix(p->b, rar_base, in->iq16, deadline);
+}
+
+bool HOT setup_stage(playback *p, const rar_window *in, uint32_t deadline)
+{
+    p->dirty_tail = true;
+    return rar_mix(p->b, setup_base, in->iq16, deadline);
 }
