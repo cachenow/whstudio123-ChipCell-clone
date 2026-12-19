@@ -38,9 +38,15 @@ idf.py --preview -p /dev/ttyACM0 flash monitor
 ```
 
 1. Connect Ethernet to a DHCP router. Look for `ETH link=up` and `ETH ipv4=...` on the serial console. The radio can run without a lease.
-2. Allow 60 seconds for a timed memory rehearsal. Supply an isolated normal-CP LTE TDD reference at 2330.0 or 2624.6 MHz. The receiver needs a decodable MIB. Each frequency gets a 20-second search budget with at most 512 capture attempts. The receiver scans a 10 ms frame in 625 µs steps. A strong sync peak predicts capture timing. Calibration requires three disjoint groups of six CRC-verified frames from the same cell with consistent frame numbers and frequency estimates.
+2. RX-only boots start with a two-second timing rehearsal. Enable `CONFIG_CHIPCELL_LONG_REHEARSAL` under ChipCell for a 60-second stress test. Broadcast builds always rehearse for 60 seconds. Supply an isolated normal-CP LTE TDD reference at 2330.0 or 2624.6 MHz with a decodable MIB.
 3. On a stable result, the board restarts once, applies the correction and rehearses again. Expect `ChipCell state=dry_complete rf=off`. With no suitable reference it stops at `no_reference`. A timing failure stops playback. Read the last `PLAY` line for the failing stage.
 4. For the optional broadcast, use only an authorized, RF-isolated lab setup. Select **ChipCell → Enable a single timed broadcast** in `idf.py --preview menuconfig`, then build and flash. This setting persists. Power-up or hardware reset can trigger a calibration tone and one transmission (60–3,600 s; default 600 s) after the checks pass. Disconnect power before opening the enclosure. The board cannot detect shielding.
+
+### Checking calibration
+
+Both channels share an eight-second search budget, with about six seconds available on each. Time is checked before each capture, so the last decode may finish slightly later. `CAL_TIME ms` starts at the first tune and excludes rehearsal, PHY initialization and restart. A failed search never reuses a previous correction.
+
+After the first MIB, capture timestamps predict the frame number and PBCH phase. The receiver verifies the CRC, frame number, cell, bandwidth and antenna count on each decode. `CAL_WINDOW` reports the window size, inlier count, median absolute deviation (MAD), difference between the last and first six-frame medians, and inlier span. The window holds up to 30 frames. The inlier radius about the median is 3.5 MAD, bounded below by 100 Hz and above by half the span limit. At least 18 frames and two thirds of the window must agree. The span limit is the smaller of 0.2 ppm and 500 Hz. The endpoint medians must differ by at most 75% of that limit. `CAL_RESULT tx_hz` is the proposed correction at 2500 MHz. RX-only tests cannot verify the transmitted frequency.
 
 The lab profile uses B41 at 2500 MHz, PCI 42, PLMN 00101, 25 RB, TDD configuration 1 and special subframe configuration 0. A successful run reports `tx_complete` and returns to idle. A completed playback counter alone cannot verify RF quality or phone reception.
 

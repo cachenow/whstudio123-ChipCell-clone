@@ -34,7 +34,12 @@ static const char *run(void)
         return "clock_failed";
     if (path == BOOT_MEASURE) {
         puts("ChipCell phase=warmup rf=off");
-        if (!replay(false, AUTO_HALVES))
+#if defined(CONFIG_CHIPCELL_SHIELDED_TX) || defined(CONFIG_CHIPCELL_LONG_REHEARSAL)
+        const unsigned warmup = AUTO_HALVES;
+#else
+        const unsigned warmup = PROBE_HALVES;
+#endif
+        if (!replay(false, warmup))
             return "warmup_failed";
         puts("ChipCell phase=reference rf=rx");
         bool ok = calibrate();

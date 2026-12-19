@@ -16,6 +16,15 @@ menu "ChipCell"
             or external reset can start another run. The board cannot sense
             whether the RF path is isolated.
 
+    config CHIPCELL_LONG_REHEARSAL
+        bool "Run the full 60-second timing rehearsal before RX calibration"
+        depends on !CHIPCELL_SHIELDED_TX
+        default n
+        help
+            RX-only boots normally rehearse for two seconds. Enable this for
+            extended timing and thermal measurements. Builds with broadcast
+            enabled always retain the full pre-transmit rehearsal.
+
     config CHIPCELL_LAB_SECONDS
         int "Duration of a shielded lab run (seconds)"
         depends on CHIPCELL_SHIELDED_TX
