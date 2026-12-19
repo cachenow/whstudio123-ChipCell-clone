@@ -3,6 +3,7 @@
 #include "rar_sf9.h"
 #include "setup_sf4.h"
 #include "complete_sf.h"
+#include "dcch_sf4.h"
 #include "rx_scratch.h"
 #include <math.h>
 #include <string.h>
@@ -91,6 +92,22 @@ bool status_render(rar_window *out, unsigned sn)
             for (unsigned k = 0; k < MASK_BYTES; k++)
                 bits[k] ^= status_masks[(i + 1) * MASK_BYTES + k];
     return render(out, bits);
+}
+bool dcch_render(rar_window *out, const uint8_t mac[18])
+{
+    _Static_assert(sizeof dcch_masks == 145 * MASK_BYTES, "DCCH profile");
+    uint8_t bits[MASK_BYTES];
+    memcpy(bits, dcch_masks, MASK_BYTES);
+    for (unsigned i = 0; i < 144; i++)
+        if (mac[i / 8] & (1u << (i % 8)))
+            for (unsigned j = 0; j < MASK_BYTES; j++)
+                bits[j] ^= dcch_masks[(i + 1) * MASK_BYTES + j];
+    return render(out, bits);
+}
+bool HOT dcch_stage(playback *p, const rar_window *in, bool ndi, unsigned deadline)
+{
+    p->dirty_tail = true;
+    return rar_mix(p->b, ndi ? status_control : dcch_zero, in->iq16, deadline);
 }
 bool HOT status_stage(playback *p, const rar_window *in, unsigned deadline)
 {

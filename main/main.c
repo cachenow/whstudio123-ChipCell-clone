@@ -9,6 +9,7 @@
 #include "replay.h"
 #include "startup.h"
 #include "ethernet.h"
+#include "eps.h"
 
 static bool clock_ok(void)
 {
@@ -51,7 +52,14 @@ static const char *run(void)
 #ifdef CONFIG_CHIPCELL_SHIELDED_TX
     if (path == BOOT_TX) {
         puts("ChipCell phase=broadcast");
-        return replay(true, AUTO_HALVES) ? "tx_complete" : "tx_failed";
+#ifdef CONFIG_CHIPCELL_RAR
+        printf("EPS vectors=%u\n", eps_prepare());
+#endif
+        bool sent = replay(true, CONFIG_CHIPCELL_LAB_SECONDS * 200u);
+#ifdef CONFIG_CHIPCELL_RAR
+        eps_close();
+#endif
+        return sent ? "tx_complete" : "tx_failed";
     }
 #endif
     return "dry_complete";

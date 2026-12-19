@@ -9,15 +9,24 @@
 #include "msg3.h"
 #include "sr.h"
 #include "connection.h"
+#include "eps.h"
 #define UL_JOB (1u << 29)
 #define MSG3_JOB (1u << 30)
 // CPU1 writes two bits per possible reception. CPU0 may still be working
 // when a deadline expires, so never write into CPU0's hit ring from CPU1.
 enum rar_status { RAR_NONE, RAR_LATE, RAR_ABORTED, RAR_PLAYED };
-static uint8_t rar_statuses[12000 / 16];
+static struct {
+    unsigned epoch;
+    uint8_t bits;
+} rar_statuses[64];
 static inline void record_response(unsigned half, enum rar_status status)
 {
-    rar_statuses[half / 16] |= status << (2 * ((half / 4) % 4));
+    unsigned i = half / 16 % 64;
+    if (rar_statuses[i].epoch != half / 16) {
+        rar_statuses[i].epoch = half / 16;
+        rar_statuses[i].bits = 0;
+    }
+    rar_statuses[i].bits |= status << (2 * ((half / 4) % 4));
 }
 #endif
 static const char *response_status(unsigned half)
@@ -26,7 +35,10 @@ static const char *response_status(unsigned half)
     static const char *const names[] = {"unplayed", "late", "aborted", "played"};
     if (!rar_opportunity(half + 1))
         return "reserved";
-    return names[(rar_statuses[half / 16] >> (2 * ((half / 4) % 4))) & 3];
+    unsigned i = half / 16 % 64;
+    if (rar_statuses[i].epoch != half / 16)
+        return "expired";
+    return names[(rar_statuses[i].bits >> (2 * ((half / 4) % 4))) & 3];
 #else
     (void)half;
     return "monitor";
@@ -41,11 +53,14 @@ typedef struct {
     unsigned sr_until, sr_windows, sr_hits, sr_forced, sr_missed, sr_expired, sr_peak, sr_max;
     unsigned grant_ready, grants, grant_max, ul_due, ul_captures, ul_missed, ul_decoded, ul_crc, ul_max,
         ul_ack, ul_nack, ul_forced;
-    unsigned ul_other, ul_bsr, ul_group, ul_index, ul_srb, ul_first;
+    unsigned ul_srb2, ul_other, ul_bsr, ul_group, ul_index, ul_srb, ul_first;
     // CPU1 owns the grant clock. CPU0 owns the decoder and reassembly.
     bool pending, ndi;
     unsigned round, job_round, job_number, session_blocks, retries, repeat_grants, stopped, deadlines;
     unsigned status_due, status_ready, status_played, ul_last, complete_count, attach_count, nas_size;
+    bool dl_ndi;
+    unsigned ta_ready, ta_skip;
+    unsigned dl_due, refresh, advances, direct;
     unsigned gaps, duplicates, invalid, overflow;
     connection_rx rx;
     int8_t history[252];
@@ -81,14 +96,18 @@ static union {
 } capture __attribute__((aligned(64)));
 _Static_assert(sizeof capture == sizeof(prach_window), "extra RX buffer");
 #ifdef CONFIG_CHIPCELL_RAR
+#include "access.h"
 // Only CPU0 touches the soft history. A new SR starts a fresh RLC window.
 // The release store publishes both the decision and the exact capture epoch.
 static void process_ul(unsigned half)
 {
     unsigned start = esp_cpu_get_cycle_count();
     const unsigned number = ra.job_number, round = ra.job_round;
-    if (number == 1 && !round)
+    if (number == 1 && !round) {
         connection_clear(&ra.rx);
+        ra.rx.raw = cell.active;
+        ra.rx.lcid = 0;
+    }
     static const uint8_t rv[] = {0, 2, 3, 1};
     msg3_result r = pusch_receive(&capture.msg3, tx_hz(), rv[round], ra.history);
     ra.ul_decoded++;
@@ -102,18 +121,24 @@ static void process_ul(unsigned half)
                 ra.ul_group = m.group;
                 ra.ul_index = m.index;
             }
-            ra.ul_srb += m.srb_bytes > 0;
-            ra.ul_first += m.first_amd;
+            ra.ul_srb += m.lcid == 1;
+            ra.ul_srb2 += m.lcid == 2;
+            ra.ul_first += m.first_amd && m.lcid == 1;
             setup_complete c;
+            if (ra.rx.raw && !ra.rx.lcid && m.lcid)
+                ra.rx.sn = cell.ack[m.lcid - 1];
             result = connection_push(&ra.rx, &m, r.mac, &c);
             ra.gaps += result == SEG_GAP;
             ra.duplicates += result == SEG_DUPLICATE;
             ra.invalid += result == SEG_INVALID;
             ra.overflow += result == SEG_LIMIT;
-            if (result == SEG_COMPLETE) {
+            if (result == SEG_COMPLETE && !ra.rx.raw) {
                 ra.complete_count++;
                 ra.attach_count += c.attach;
                 ra.nas_size = c.length;
+                cell.length = c.length;
+            } else if (result == SEG_COMPLETE) {
+                cell.length = ra.rx.bytes;
             }
         } else
             ra.ul_other++;
@@ -129,9 +154,19 @@ static void process_ul(unsigned half)
     unsigned cycles = esp_cpu_get_cycle_count() - start;
     if (cycles > ra.ul_max)
         ra.ul_max = cycles;
-    if (done && status_render(&capture.rar, force ? number : ra.rx.sn))
-        ra.status_ready = half;
-    if (done || (r.crc_ok && !more))
+    if (done) {
+        if (force) {
+            if (status_render(&capture.rar, number))
+                ra.status_ready = half;
+        } else {
+            cell.last_lcid = ra.rx.lcid;
+            cell.ack[cell.last_lcid - 1] = ra.rx.sn;
+            cell.new_input = true;
+            if (render_ack(ra.rx.sn, cell.last_lcid))
+                ra.status_ready = half;
+        }
+    }
+    if (force || (r.crc_ok && !more && !done))
         connection_clear(&ra.rx);
     __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
 }
@@ -161,6 +196,7 @@ static void process_msg3(unsigned half)
         ra.last_request_half = half;
     }
     if (r.request || synthetic) {
+        reset_link();
         uint8_t id[6] = {0x50, half >> 8, half, ~half, half >> 1, 0x08};
         if (r.request)
             memcpy(id, r.mac + 1, sizeof id);
@@ -233,6 +269,17 @@ static void render_task(void *unused)
             continue;
 #ifdef CONFIG_CHIPCELL_PRACH
 #ifdef CONFIG_CHIPCELL_RAR
+        if (request & (1u << 27)) {
+            const uint8_t ta[18] = {0x3d, 31, 31};
+            if (dcch_render(&capture.rar, ta))
+                ra.ta_ready = request & ~(1u << 27);
+            __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
+            continue;
+        }
+        if (request & EPS_JOB) {
+            advance_link();
+            continue;
+        }
         if (request & UL_JOB) {
             if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE))
                 process_ul(request & ~UL_JOB);
@@ -261,7 +308,7 @@ static void render_task(void *unused)
 
 static bool start_renderer(void)
 {
-    if (!renderer && xTaskCreatePinnedToCore(render_task, "pbch", 3072, NULL, 7, &renderer, 0) != pdPASS)
+    if (!renderer && xTaskCreatePinnedToCore(render_task, "pbch", 6144, NULL, 7, &renderer, 0) != pdPASS)
         return false;
     render_max = 0;
     __atomic_store_n(&published, 0, __ATOMIC_RELEASE);

@@ -93,7 +93,7 @@ bool replay(bool rf, unsigned halves)
 #endif
     static bool used;
     static bool failed;
-    if (failed || used || REG_READ(BANK) != 0 || !halves || halves > 12000 || !start_renderer()) {
+    if (failed || used || REG_READ(BANK) != 0 || !halves || halves > 720000 || !start_renderer()) {
         puts("PLAY reason=precondition ok=0");
         return false;
     }
@@ -104,6 +104,7 @@ bool replay(bool rf, unsigned halves)
     ra = (ra_state){0};
 #ifdef CONFIG_CHIPCELL_RAR
     memset(rar_statuses, 0, sizeof rar_statuses);
+    cell = (exchange){0};
     rar_tx_init();
     ra.rehearse = !rf;
 #endif
@@ -182,8 +183,30 @@ bool replay(bool rf, unsigned halves)
                 ra.ul_due = h + 1;
             }
             bool status = ra.status_due && ra.status_due == h;
-            bool occupied =
-                ra.sr_until || ra.ul_due || ra.pending || ra.status_due || kind == SF7_SR || kind == SF7_UL;
+            bool dcch = ra.dl_due && ra.dl_due == h;
+            // Refresh timing every 800 ms. Keep listening for a new PRACH
+            // outside that SF4; a replacement Msg3 cancels this timer.
+            if (kind == SF7_MSG3)
+                ra.refresh = 0;
+            // Prepare the TA on the worker one half-frame early. The last
+            // PRACH job has retired and the next SF3 is reserved for TA.
+            if (ra.refresh == h + 1 && !ra.msg3_due && !ra.dl_due && !ra.setup_due && !ra.sr_until &&
+                !__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE)) {
+                __atomic_store_n(&ra.busy, 1, __ATOMIC_RELEASE);
+                if (xTaskNotify(renderer, (1u << 27) | ra.refresh, eSetValueWithoutOverwrite) != pdPASS)
+                    __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
+            }
+            bool refresh = ra.refresh && h == ra.refresh;
+            if (refresh) {
+                ra.refresh = h + 160;
+                if (ra.msg3_due || ra.setup_due || ra.dl_due || ra.status_due || ra.pending || ra.ul_due ||
+                    __atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE) || ra.ta_ready != h) {
+                    refresh = false;
+                    ra.ta_skip++;
+                }
+            }
+            bool occupied = refresh || ra.dl_due || ra.sr_until || ra.ul_due || ra.pending || ra.status_due ||
+                            kind == SF7_SR || kind == SF7_UL;
             bool setup = ra.setup_due && ra.setup_due == h;
             bool feedback = false;
             if (setup || occupied)
@@ -232,10 +255,57 @@ bool replay(bool rf, unsigned halves)
                 }
                 feedback = ra.msg3_captures + ra.ul_captures != captures && h + 1 < halves;
             }
-            if ((setup || status) ? stage_setup(&p, h, at, status)
-                                  : (!occupied && stage_response(&p, h, at))) {
+            if (refresh) {
+                ra.setup_guard = h + 1;
+                if (dcch_stage(&p, &capture.rar, !ra.dl_ndi, at + S31_CPU_US(3788))) {
+                    ra.dl_ndi = !ra.dl_ndi;
+                    tail_points = RAR_POINTS;
+                    resume = h + 1 < halves;
+                } else {
+                    restore_tail(&p, h);
+                    ra.ta_skip++;
+                }
+            } else if (dcch) {
+                ra.dl_due = 0;
+                if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE)) {
+                    ra.dl_due = h + 4;
+                } else if (cell.ready) {
+                    if (!dcch_stage(&p, &capture.rar, !ra.dl_ndi, at + S31_CPU_US(3788))) {
+                        reason = "dcch_late";
+                        ok = false;
+                        break;
+                    }
+                    ra.dl_ndi = !ra.dl_ndi;
+                    tail_points = RAR_POINTS;
+                    resume = h + 1 < halves;
+                    if (cell.waiting)
+                        ra.sr_until = h + 16;
+                } else if (cell.waiting) {
+                    // Reconfiguration complete precedes a separate Attach Complete.
+                    ra.session_blocks = 0;
+                    ra.pending = true;
+                    ra.direct++;
+                } else if (cell.ctx.stage == EPS_REGISTERED) {
+                    ra.refresh = h + 160;
+                }
+            } else if ((setup || status) ? stage_setup(&p, h, at, status)
+                                         : (!occupied && stage_response(&p, h, at))) {
                 tail_points = RAR_POINTS;
                 resume = h + 1 < halves;
+            }
+#endif
+#ifdef CONFIG_CHIPCELL_RAR
+            // The rendered SF4 now lives in bank B. Reuse its scratch
+            // on CPU0, leaving four half frames for the next DL segment.
+            if (tail_points == RAR_POINTS && ((status && cell.new_input) || (dcch && !cell.waiting))) {
+                ra.dl_due = h + 4;
+                __atomic_store_n(&ra.busy, 1, __ATOMIC_RELEASE);
+                if (xTaskNotify(renderer, EPS_JOB, eSetValueWithoutOverwrite) != pdPASS) {
+                    __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
+                    reason = "eps_submit";
+                    ok = false;
+                    break;
+                }
             }
 #endif
             unsigned fill = esp_cpu_get_cycle_count() - released;
@@ -269,10 +339,13 @@ bool replay(bool rf, unsigned halves)
 #ifdef CONFIG_CHIPCELL_RAR
             if (feedback)
                 feedback_after_sf9(&p, h, kind == SF7_UL, halves);
-            if (status && tail_points == RAR_POINTS)
+            if (refresh && tail_points == RAR_POINTS)
+                ra.advances++;
+            else if ((status || dcch) && tail_points == RAR_POINTS)
                 ra.status_played++;
             else if (setup && tail_points == RAR_POINTS) {
                 ra.setup_played++;
+                ra.dl_ndi = false;
                 ra.sr_until = h + 16; // Msg4 configures at most eight SR attempts, 10 ms apart.
             } else if (tail_points == RAR_POINTS) {
                 record_response(h, RAR_PLAYED);

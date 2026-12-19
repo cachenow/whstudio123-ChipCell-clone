@@ -41,6 +41,10 @@ static bool digits(reader *b, unsigned n)
 // Do not interpret identity contents or authenticate this message here.
 static bool attach_request(const uint8_t *p, unsigned n)
 {
+    if (n >= 6 && p[0] == 0x17) {
+        p += 6;
+        n -= 6;
+    }
     if (n < 4 || p[0] != 7 || p[1] != 0x41)
         return false;
     unsigned pos = 3;
@@ -103,11 +107,16 @@ enum segment_result connection_push(connection_rx *r, const first_ul *m, const u
     *out = (setup_complete){0};
     if (!m->srb_bytes)
         return SEG_MORE;
-    if (m->srb_bytes < 3 || m->srb_bytes > 6 || m->offset > 7 - m->srb_bytes)
+    if (m->srb_bytes < 2 || m->srb_bytes > 6 || m->offset > 7 - m->srb_bytes)
         return SEG_INVALID;
     const uint8_t *p = mac + m->offset;
+    if (r->raw && !(p[0] & 128))
+        return SEG_MORE; // Peer RLC STATUS.
+    if ((!r->raw && m->lcid != 1) || (r->lcid && r->lcid != m->lcid))
+        return SEG_INVALID;
+    r->lcid = m->lcid;
     // AMD PDU, no resegmentation or length indicators. Poll is independent of FI.
-    if ((p[0] & 0xc4) != 0x80)
+    if (m->srb_bytes < 3 || (p[0] & 0xc4) != 0x80)
         return SEG_INVALID;
     unsigned sn = ((p[0] & 3) << 8) | p[1];
     if (sn < r->sn)
@@ -124,5 +133,7 @@ enum segment_result connection_push(connection_rx *r, const first_ul *m, const u
     r->sn++;
     if (p[0] & 8)
         return SEG_MORE;
+    if (r->raw)
+        return SEG_COMPLETE;
     return unpack(r, out) ? SEG_COMPLETE : SEG_INVALID;
 }

@@ -2,11 +2,11 @@ idf_component_register(
     SRCS "main.c" "ethernet.c" "cal.c" "cal_radio.c" "fft128.c" "radio.c" "replay.c"
          "../radio/rf_profile.c" "../radio/rf_copy.c" "../radio/rf_copy.S"
     INCLUDE_DIRS "." "../radio" "waveform"
-    REQUIRES esp_eth esp_netif esp_event esp_system esp_wifi esp_phy nvs_flash esp_timer esp_hw_support heap)
+    REQUIRES esp_eth esp_netif esp_event esp_system esp_wifi esp_phy nvs_flash esp_timer esp_hw_support heap mbedtls bootloader_support)
 if(CONFIG_CHIPCELL_PRACH)
     target_sources(${COMPONENT_LIB} PRIVATE "prach.c")
 endif()
 if(CONFIG_CHIPCELL_RAR)
-    target_sources(${COMPONENT_LIB} PRIVATE "rar_tx.c" "msg3.c" "sr.c" "connection.c")
+    target_sources(${COMPONENT_LIB} PRIVATE "rar_tx.c" "msg3.c" "sr.c" "connection.c" "eps.c" "eps_crypto.c" "subscriber.c")
 endif()
 target_compile_options(${COMPONENT_LIB} PRIVATE -O3)

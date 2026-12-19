@@ -136,10 +136,7 @@ enum sf7_kind { SF7_NONE, SF7_MSG3, SF7_SR, SF7_UL, SF7_GRANT };
 // Admit a new block only if both its first transmission and the first
 // synchronous retry have an ADC window and a subsequent PHICH slot.
 // From phase 11, phase 15 belongs to SIB2; retain the SR until phase 3.
-static unsigned grant_half(unsigned h)
-{
-    return (h + 4) % HALF_COUNT == 15 ? h + 8 : h;
-}
+static unsigned grant_half(unsigned h) { return (h + 4) % HALF_COUNT == 15 ? h + 8 : h; }
 static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
 {
     if (ra.msg3_due && ra.msg3_due == h)
@@ -234,7 +231,8 @@ static bool listen_sf7(playback *p, const chipcell_rf_profile_t *profile, unsign
             ra.sr_forced++;
         else
             return true;
-        ra.ndi = false;
+        if (!cell.active)
+            ra.ndi = false;
         ra.session_blocks = 0;
         if (grant_half(h) != h) {
             ra.sr_until = 0;
@@ -333,7 +331,10 @@ static bool stage_setup(playback *p, unsigned h, unsigned at, bool status)
     }
     unsigned start = esp_cpu_get_cycle_count();
     unsigned deadline = at + S31_CPU_US(3968 - 180);
-    bool ok = status ? status_stage(p, &capture.rar, deadline) : setup_stage(p, &capture.rar, deadline);
+    bool ok =
+        status ? dcch_stage(p, &capture.rar, !ra.dl_ndi, deadline) : setup_stage(p, &capture.rar, deadline);
+    if (ok && status)
+        ra.dl_ndi = !ra.dl_ndi;
     unsigned cycles = esp_cpu_get_cycle_count() - start;
     if (cycles > ra.setup_mix_max)
         ra.setup_mix_max = cycles;
@@ -387,6 +388,13 @@ static bool ra_finish(bool rf)
            rf, ra.captures, ra.skipped, ra.complete, ra.detections, ra.strongest, ra.clip_max, ra.count,
            ra.lag_max, ra.restore_max, ra.detect_max);
 #ifdef CONFIG_CHIPCELL_RAR
+    printf("EPS begin=%u auth=%u nas=%u as=%u reconfigured=%u registered=%u rejected=%u blocks=%u "
+           "max_cycles=%u\n",
+           cell.attempts, cell.auth, cell.nas_ok, cell.as_ok, cell.recfg, cell.registered, cell.rejected,
+           cell.blocks, cell.cycles);
+    printf("LINK direct=%u refresh=%u skipped=%u active=%u\n", ra.direct, ra.advances, ra.ta_skip,
+           cell.ctx.stage == EPS_REGISTERED);
+    reset_link();
     printf("MSG3 rf=%u captures=%u missed=%u analyzed=%u dmrs=%u crc=%u requests=%u max_iter=%u "
            "collect_max_cycles=%u dsp_max_cycles=%u last_half=%u last_cause=%u\n",
            rf, ra.msg3_captures, ra.msg3_missed, ra.msg3_decoded, ra.msg3_dmrs, ra.msg3_crc, ra.msg3_requests,
@@ -402,11 +410,11 @@ static bool ra_finish(bool rf)
            "grant_max_cycles=%u\n",
            rf, ra.sr_windows, ra.sr_hits, ra.sr_forced, ra.sr_missed, ra.sr_expired, ra.sr_peak, ra.sr_max,
            ra.grants, ra.grant_max);
-    printf("UL rf=%u captures=%u missed=%u decoded=%u crc=%u ack=%u nack=%u forced=%u dsp_max_cycles=%u\n", rf,
-           ra.ul_captures, ra.ul_missed, ra.ul_decoded, ra.ul_crc, ra.ul_ack, ra.ul_nack,
-           ra.ul_forced, ra.ul_max);
-    printf("UL_MAC bsr=%u last_lcg=%u last_index=%u srb1=%u first_amd=%u other=%u\n", ra.ul_bsr, ra.ul_group,
-           ra.ul_index, ra.ul_srb, ra.ul_first, ra.ul_other);
+    printf("UL rf=%u captures=%u missed=%u decoded=%u crc=%u ack=%u nack=%u forced=%u dsp_max_cycles=%u\n",
+           rf, ra.ul_captures, ra.ul_missed, ra.ul_decoded, ra.ul_crc, ra.ul_ack, ra.ul_nack, ra.ul_forced,
+           ra.ul_max);
+    printf("UL_MAC bsr=%u last_lcg=%u last_index=%u srb1=%u srb2=%u first_amd=%u other=%u\n", ra.ul_bsr,
+           ra.ul_group, ra.ul_index, ra.ul_srb, ra.ul_srb2, ra.ul_first, ra.ul_other);
     // A short playback may end before the next eligible grant.
     ra.deadlines += ra.pending;
     connection_clear(&ra.rx);
@@ -416,10 +424,10 @@ static bool ra_finish(bool rf)
            ra.repeat_grants, ra.retries, ra.stopped, ra.deadlines, ra.duplicates, ra.gaps, ra.invalid,
            ra.overflow, ra.status_played, ra.complete_count, ra.attach_count, ra.nas_size);
     if (ra.ul_captures != ra.ul_decoded ||
-        (!rf &&
-         (!ra.grants || !ra.status_played || ra.sr_missed || ra.ul_missed || ra.grants != ra.sr_windows + ra.repeat_grants ||
-          ra.ul_captures != ra.grants + ra.retries || ra.ul_ack + ra.ul_nack != ra.ul_captures ||
-          ra.ul_ack != ra.ul_crc + ra.ul_forced)))
+        (!rf && (!ra.grants || !ra.status_played || ra.sr_missed || ra.ul_missed ||
+                 ra.grants != ra.sr_windows + ra.repeat_grants + ra.direct ||
+                 ra.ul_captures != ra.grants + ra.retries || ra.ul_ack + ra.ul_nack != ra.ul_captures ||
+                 ra.ul_ack != ra.ul_crc + ra.ul_forced)))
         return false;
     if (!rf && (ra.phich_late || ra.setup_late || ra.setup_aborted || !ra.setup_played ||
                 ra.setup_played != ra.phich_ack || ra.phich_ack + ra.phich_nack != ra.msg3_captures))

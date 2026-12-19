@@ -8,6 +8,8 @@
 enum { SETUP_CAP = 512, SETUP_GRANTS = 136 };
 typedef struct {
     uint16_t sn, bytes;
+    uint8_t lcid;
+    bool raw;
     uint8_t data[SETUP_CAP];
 } connection_rx;
 typedef struct {

@@ -7,7 +7,7 @@ menu "ChipCell"
             with a different PHY or pin assignment.
 
     config CHIPCELL_SHIELDED_TX
-        bool "Enable a single 60-second broadcast on boot (shielded lab only)"
+        bool "Enable a single timed broadcast on boot (shielded lab only)"
         default n
         help
             Keep this disabled for receive and timing checks. Enabling it
@@ -15,6 +15,12 @@ menu "ChipCell"
             after a reference lock and successful rehearsal. Every power-on
             or external reset can start another run. The board cannot sense
             whether the RF path is isolated.
+
+    config CHIPCELL_LAB_SECONDS
+        int "Duration of a shielded lab run (seconds)"
+        depends on CHIPCELL_SHIELDED_TX
+        range 60 3600
+        default 600
 
     config CHIPCELL_PRACH
         bool "Listen for LTE random access preambles in odd radio frames"
@@ -25,7 +31,7 @@ menu "ChipCell"
             The separate response option is required to answer a preamble.
 
     config CHIPCELL_RAR
-        bool "Single-UE access through RRCConnectionSetupComplete"
+        bool "Single-UE access and provisioned EPS lab exchange"
         depends on CHIPCELL_PRACH
         default n
         help
@@ -35,5 +41,5 @@ menu "ChipCell"
             to transmit Msg3. Return PHICH feedback and send Msg4 for a valid
             connection request. Schedule 56-bit uplink blocks, combine
             retransmissions and reassemble one initial SRB1 message.
-            Registration is unavailable.
+            EPS requires a provisioned test subscriber in NVS.
 endmenu

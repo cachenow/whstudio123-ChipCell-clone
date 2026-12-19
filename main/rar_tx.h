@@ -16,6 +16,8 @@ bool setup_render(rar_window *out, const uint8_t identity[6]);
 bool setup_stage(playback *p, const rar_window *in, uint32_t deadline);
 bool status_render(rar_window *out, unsigned sn);
 bool status_stage(playback *p, const rar_window *in, unsigned deadline);
+bool dcch_render(rar_window *out, const uint8_t mac[18]);
+bool dcch_stage(playback *p, const rar_window *in, bool ndi, unsigned deadline);
 enum { CONTROL_SAMPLES = 2292 };
 bool grant_write(playback *p, const int8_t *control, unsigned deadline);
 void phich_prepare(const int8_t *delta);

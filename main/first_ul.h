@@ -4,14 +4,15 @@
 #include <stdint.h>
 
 // TS 36.321 6.1.2, 6.1.3.1 and 6.2.1. One 56-bit UL-SCH block,
-// before security activation. Consume CEs before an optional SRB1 SDU.
+// on SRB1 or SRB2. Consume CEs before an optional SRB1 SDU.
 // Only metadata survives the call. Never log or retain subscriber data.
 typedef struct {
-    unsigned bsr, group, index, srb_bytes, offset, first_amd;
+    unsigned bsr, group, index, srb_bytes, offset, lcid, first_amd;
 } first_ul;
 
 static inline bool first_ul_parse(const uint8_t mac[7], first_ul *out)
 {
+    unsigned lcid = 0;
     unsigned hdr = 0, ce = 0, bsr_at = 0, bsr_size = 0, len = 0;
     bool srb = false, phr = false;
     for (;;) {
@@ -24,8 +25,9 @@ static inline bool first_ul_parse(const uint8_t mac[7], first_ul *out)
         if (id == 31) {
             if (more && (hdr > 2 || ce || srb))
                 return false;
-        } else if (id == 1 && !srb) {
+        } else if ((id == 1 || id == 2) && !srb) {
             srb = true;
+            lcid = id;
             if (more) {
                 if (hdr >= 7 || !mac[hdr] || mac[hdr] > 7)
                     return false;
@@ -63,6 +65,7 @@ static inline bool first_ul_parse(const uint8_t mac[7], first_ul *out)
             return false;
         const uint8_t *rlc = mac + hdr + ce;
         parsed.srb_bytes = len;
+        parsed.lcid = lcid;
         parsed.offset = hdr + ce;
         // AMD, RF=0, FI starts at an SDU boundary, E=0, SN=0.
         // The first PDCP control-plane PDU has sequence number zero.
