@@ -138,20 +138,24 @@ static iq dot(int t, const iq *ref, int count)
     return sum;
 }
 
-static int sync_peak(reading *r)
+static int sync_peak(reading *r, int pci)
 {
     float energy = 0;
     int id = -1, coarse = 0;
     // Only search PSS positions for which the preceding PBCH also fits.
-    for (int t = 1245; t <= N - 128; t++) {
-        if (t == 1245)
+    // A verified reference predicts PSS near 1920. Search only the
+    // known root and a +/- 50 us window until that prediction expires.
+    int first = pci < 0 ? 1245 : 1920 - 96;
+    int last = pci < 0 ? N - 128 : 1920 + 96;
+    for (int t = first; t <= last; t++) {
+        if (t == first)
             for (int i = 0; i < 128; i++)
                 energy += power(W.samples[t + i]);
         else
             energy += power(W.samples[t + 127]) - power(W.samples[t - 1]);
         if (energy < 1)
             continue;
-        for (int a = 0; a < 3; a++)
+        for (int a = pci < 0 ? 0 : pci % 3; a < 3; a += pci < 0 ? 1 : 3)
             for (int f = 0; f < 3; f++) {
                 float metric = power(dot(t, T.ref[a][f], 128)) / (128 * 62 * energy);
                 if (metric > r->pss) {
@@ -402,10 +406,15 @@ static bool decode_mib(reading *r, int ports)
 
 bool cal_search(const uint32_t *raw, int offset_hz, reading *r)
 {
+    return cal_track(raw, offset_hz, -1, r);
+}
+
+bool cal_track(const uint32_t *raw, int offset_hz, int pci, reading *r)
+{
     *r = (reading){.pci = -1, .sfn = -1};
     extract(raw, offset_hz);
-    int id = sync_peak(r);
-    if (id < 0 || !secondary(id, r))
+    int id = sync_peak(r, pci);
+    if (id < 0 || !secondary(id, r) || (pci >= 0 && r->pci != pci))
         return false;
     refine(r);
     // Weak cells may have noisy CP phase and a 4.66 kHz SSS/PSS

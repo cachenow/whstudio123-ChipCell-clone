@@ -17,5 +17,6 @@ typedef struct {
     bool sfo_valid;
 } estimate;
 void cal_init(void);
+bool cal_track(const uint32_t *raw, int offset_hz, int pci, reading *r);
 bool cal_search(const uint32_t *raw, int offset_hz, reading *out);
 bool cal_estimate(const observation *samples, int carrier_khz, int cpu_mhz, estimate *out);

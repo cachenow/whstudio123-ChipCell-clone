@@ -130,6 +130,7 @@ static bool survey(int khz, boot_record *out)
     int pci = -1;
     misses = last_count = last_cycles = 0;
     bool tracked = false;
+    int locked_pci = -1, failures = 0, searches = 0;
     uint32_t epoch = 0;
     uint32_t prev = esp_cpu_get_cycle_count();
     uint64_t ticks = 0;
@@ -167,7 +168,8 @@ static bool survey(int khz, boot_record *out)
         good++;
         reading hit;
         unsigned begin = esp_cpu_get_cycle_count();
-        bool ok = cal_search((const uint32_t *)buf + SETTLE, (khz - lo * 1000) * 1000, &hit);
+        bool ok = cal_track((const uint32_t *)buf + SETTLE, (khz - lo * 1000) * 1000,
+                            tracked ? locked_pci : -1, &hit);
         unsigned cycles = esp_cpu_get_cycle_count() - begin;
         if (cycles > peak)
             peak = cycles;
@@ -177,8 +179,16 @@ static bool survey(int khz, boot_record *out)
             sss = hit.sss;
             pci = hit.pci;
         }
-        if (!ok)
+        if (!ok) {
+            if (tracked && ++failures == 16) {
+                tracked = false;
+                searches++;
+                n = 0;
+            }
             continue;
+        }
+        failures = 0;
+        locked_pci = hit.pci;
         printf("CAL_MIB khz=%d pci=%d rb=%d ports=%d sfn=%d cfo=%.1f pss=%.2f sss=%.2f crs=%.2f\n", khz,
                hit.pci, hit.rb, hit.ports, hit.sfn, hit.hz, hit.pss, hit.sss, hit.crs);
         if (n && (hit.pci != samples[0].hit.pci || hit.rb != samples[0].hit.rb ||
@@ -210,7 +220,7 @@ static bool survey(int khz, boot_record *out)
     }
     printf("CAL_DIAG misses=%u words=%u us=%u peak=%.3f sss=%.3f pci=%d\n", misses, last_count,
            last_cycles / S31_CPU_MHZ, best, sss, pci);
-    printf("CAL_RX khz=%d captures=%d accepted=%d max_dsp_us=%u\n", khz, good, n, peak / S31_CPU_MHZ);
+    printf("CAL_RX khz=%d captures=%d accepted=%d max_dsp_us=%u reacquire=%d\n", khz, good, n, peak / S31_CPU_MHZ, searches);
     return stable;
 }
 
