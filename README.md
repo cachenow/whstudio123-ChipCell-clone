@@ -6,7 +6,7 @@ How much of an LTE cell fits inside a Wi-Fi microcontroller?
 
 ChipCell uses the ESP32-S31's own radio and two RISC-V cores to measure a reference cell, correct carrier offset and play a 5 MHz LTE TDD downlink. One core prepares the next system frame number while the other feeds two banks of RF SRAM. A single firmware image holds the waveform and runs the receiver. No external SDR or host IQ stream is required.
 
-**Experimental downlink only.** The first networking goal is one phone loading a small web page over LTE through the board's Ethernet port. The wired interface can request an IPv4 lease for the board. Phone registration, a cellular data bearer and IP forwarding are still missing.
+**Experimental broadcast and optional random access monitoring.** The first networking goal is one phone loading a small web page over LTE through the board's Ethernet port. The wired interface can request an IPv4 lease for the board. Phone registration, a cellular data bearer and IP forwarding are still missing.
 
 ## Build
 
@@ -44,6 +44,14 @@ idf.py --preview -p /dev/ttyACM0 flash monitor
 
 The lab profile uses B41 at 2500 MHz, PCI 42, PLMN 00101, 25 RB, TDD configuration 1 and special subframe configuration 0. A successful run reports `tx_complete` and returns to idle. A completed playback counter alone cannot verify RF quality or phone reception.
 
+## Listening for a phone
+
+Enable `CONFIG_CHIPCELL_PRACH` in the ChipCell menu to rehearse the buffer handoff and correlation without transmitting. Both this option and shielded TX default to off. A dry run uses synthetic buffer contents. Only a shielded broadcast with both options enabled listens for real uplink preambles.
+
+The current SIB2 offers PRACH in subframe 3 every 10 ms. The receiver covers odd frame numbers only, once per 20 ms. This leaves the longer flash reads in even frames undisturbed. CPU1 takes a bounded 16 Msps snapshot into bank B, copies selected sample pairs to 8 KiB of SRAM and restores all 108 downlink pages before SF4. CPU0 runs a 1,024-point correlation after SF4. The two-sample averaging stage is intended for an isolated single phone. Its rejection of other channels is limited.
+
+After RF shutdown, check the `PRACH` summary. A full 60 s run should have 3,000 captures and analyses, zero skips. Cycle counts use 320 cycles per microsecond. Up to 16 recent `PRACH_HIT` records show candidate preamble IDs, residual delay in 16 Msps samples and a seven-byte MAC response preview. The delay includes unmeasured hardware latency. The preview uses a fixed temporary identifier and a three-PRB Msg3 grant at MCS 0. `sent=0` means the response never went on air. Preamble detection, radio turnaround and gain still need verification on hardware with a phone.
+
 ## Inside the firmware
 
 | Path | Purpose |
@@ -51,6 +59,8 @@ The lab profile uses B41 at 2500 MHz, PCI 42, PLMN 00101, 25 RB, TDD configurati
 | [main/main.c](main/main.c) | Boot sequence and one-shot RF policy |
 | [main/cal.c](main/cal.c) | 16 to 1.92 Msps conversion, PSS/SSS, PBCH and frequency estimation |
 | [main/radio.c](main/radio.c) | Hardware playback and deadline checks |
+| [main/prach_radio.h](main/prach_radio.h) | SF3 capture, buffer restoration and bounded diagnostics |
+| [main/prach.c](main/prach.c) and [main/rar.h](main/rar.h) | Preamble correlation and MAC response preview |
 | [main/replay.c](main/replay.c) | IQ expansion, PBCH overlay and carrier correction |
 | [main/waveform](main/waveform) | Fixed signal tables for this cell and RF memory checks |
 | [main/ethernet.c](main/ethernet.c) | RGMII, PHY configuration and DHCP |
