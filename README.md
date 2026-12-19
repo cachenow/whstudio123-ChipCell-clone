@@ -6,7 +6,7 @@ How much of an LTE cell fits inside a Wi-Fi microcontroller?
 
 ChipCell uses the ESP32-S31's own radio and two RISC-V cores to measure a reference cell, correct carrier offset and play a 5 MHz LTE TDD downlink. One core prepares the next system frame number while the other feeds two banks of RF SRAM. A single firmware image holds the waveform and runs the receiver. No external SDR or host IQ stream is required.
 
-**Experimental broadcast, preamble monitoring and optional random access responses.** The first networking goal is one phone loading a small web page over LTE through the board's Ethernet port. The wired interface can request an IPv4 lease for the board. Phone registration, a cellular data bearer and IP forwarding are still missing.
+**Experimental broadcast and single-phone access through the first Msg3 decode.** The first networking goal is one phone loading a small web page over LTE through the board's Ethernet port. The wired interface can request an IPv4 lease for the board. Phone registration, a cellular data bearer and IP forwarding are still missing.
 
 ## Build
 
@@ -52,14 +52,22 @@ The current SIB2 offers PRACH in subframe 3 every 10 ms. The receiver covers odd
 
 After RF shutdown, check the `PRACH` summary. A full 60 s run should have 3,000 captures and analyses with zero skips. Cycle counts use 320 cycles per microsecond. Up to 16 recent `PRACH_HIT` records show the candidate preamble ID, residual delay in 16 Msps samples, seven-byte response and disposition. The delay includes unmeasured hardware latency.
 
-### Optional Msg2 experiment
+### Optional Msg2 and Msg3 experiment
 
-`CONFIG_CHIPCELL_RAR` requires PRACH and defaults to off. With TX off, startup exercises detection and forces synthetic responses at eligible opportunities. With shielded TX enabled, a detected preamble can trigger a real SF9 downlink response, which may cause a phone to transmit Msg3. Use an isolated test phone and RF enclosure. ChipCell cannot yet receive Msg3, establish RRC or register a phone.
+`CONFIG_CHIPCELL_RAR` requires PRACH and defaults to off. With TX off, startup exercises detection and forces synthetic responses at eligible opportunities. With shielded TX enabled, a detected preamble can trigger a real SF9 downlink response, which may cause a phone to transmit Msg3. Use an isolated test phone and RF enclosure. Only the first uplink grant is decoded. Msg4, HARQ retransmission handling and registration are still missing.
 
 - SF3 uses format 0. SF9 uses RA-RNTI 4, DCI 1A, central PRBs 11–13 and a 56-bit RAR. The grant uses temporary C-RNTI `0x1234`, three PRBs and MCS 0. Only one phone and timing advance 0–17 are supported.
 - The firmware reserves the last odd frame in each 80 ms cycle for SIB2 preparation. A 60 s rehearsal must complete all 2,250 eligible responses. During RF operation, only current-frame detections qualify. A late result leaves the original SF9 in place. A partial write requires a full restore before the TX deadline.
 - Check `RAR` for slot, deadline and playback counters. Per-hit `response` values include `monitor`, `reserved`, `unplayed`, `late`, `aborted` and `played`. Playback completion only measures the local radio. The lab waveform ends 128 samples (8 µs) early for the bank switch. The last symbol is truncated.
-- The host srsRAN UE decoded 4,608 generated responses with added noise (20 dB average subframe SNR, known timing and carrier compensation). The S31 timing budget, RF transition and reception by a phone remain unverified.
+- The host srsRAN UE decoded 4,608 generated responses with added noise (20 dB average subframe SNR, known timing and carrier compensation). The RF turnaround and reception by a phone still need a shielded test.
+
+### Receiving a connection request
+
+Only completed SF9 responses arm a capture in SF7 of the following frame. The 16 Msps ADC window covers 13 symbols. CPU1 selects pairs of samples, removes the CP and restores bank B. CPU0 uses 128-point FFTs at 1.92 Msps, both DMRS symbols, 36-point despreading and an 80-bit Turbo block with CRC24A and up to six iterations. The last symbol is an erasure. This receiver assumes the published SIB2, the fixed RV0 grant and a single dominant UE.
+
+- Two 8 KiB areas hold the handoff and DSP scratch respectively. PRACH, RAR and Msg3 reuse them in sequence. Only the latest valid six-byte contention identity is kept in RAM. It is omitted from logs.
+- Read the `MSG3` line after the run. `missed` counts unavailable capture windows, `dmrs` counts pilot matches, `crc` counts valid transport blocks and `requests` counts accepted six-byte RRCConnectionRequest messages. `max_iter` includes failures. `MEM` reports stack and heap watermarks in bytes.
+- A 60 s dry rehearsal expects 2,250 Msg3 windows. It feeds a synthetic pattern for timing, so zero valid requests is normal. A separate S31 test replayed one srsRAN UE sample after collection 150 times, with 150 valid requests. Host tests checked the raw ADC path on 768 PUSCH blocks including noise, timing error, residual frequency offset and an echo. These tests exclude the analog RF path.
 
 ## Inside the firmware
 
@@ -71,6 +79,7 @@ After RF shutdown, check the `PRACH` summary. A full 60 s run should have 3,000 
 | [main/prach_radio.h](main/prach_radio.h) | SF3 capture, buffer restoration and bounded diagnostics |
 | [main/prach.c](main/prach.c) and [main/rar.h](main/rar.h) | Preamble correlation and MAC response packing |
 | [main/rar_tx.c](main/rar_tx.c) | Fixed-grant RAR coding and SF9 waveform generation |
+| [main/msg3.c](main/msg3.c) | First-grant PUSCH receiver and UL-CCCH validation |
 | [main/replay.c](main/replay.c) | IQ expansion, PBCH overlay and carrier correction |
 | [main/waveform](main/waveform) | Fixed signal tables for this cell and RF memory checks |
 | [main/ethernet.c](main/ethernet.c) | RGMII, PHY configuration and DHCP |
