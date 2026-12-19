@@ -159,9 +159,14 @@ static inline iq table(const int16_t *t, int n) { return (iq){t[2 * n], t[2 * n 
 static void HOT demodulate(const msg3_window *in, int hz)
 {
     iq delta = unit(-TAU * (hz + 7500) / 1920000);
+    iq symbol_step = unit(-TAU * hz * 137 / 1920000);
+    iq phase = {1, 0};
     for (int l = 0; l < MSG3_SYMBOLS; l++) {
         // The UE's half-subcarrier shift restarts at each useful symbol.
-        iq rot = unit(-TAU * hz * (960 * (l / 7) + 137 * (l % 7)) / 1920000);
+        if (l == 7)
+            phase = unit(-TAU * hz * 960 / 1920000);
+        iq rot = phase;
+        phase = mul(phase, symbol_step);
         for (int k = 0; k < 128; k++) {
             uint32_t v = in->iq[l][k];
             W.input[k] = mul((iq){(int16_t)v, (int16_t)(v >> 16)}, rot);
@@ -199,10 +204,12 @@ static unsigned HOT equalize(void)
         iq h = scale(add(W.grid[3][k], mul(W.grid[10][k], align)), .5f);
         W.grid[3][k] = scale(conjq(h), 1.f / (power(h) + (p0 + p1) * .001f));
     }
+    iq phase = unit(angle * (3.f / 7)), step = unit(-angle / 7);
     for (int l = 0; l < MSG3_SYMBOLS; l++) {
+        iq rot = phase;
+        phase = mul(phase, step);
         if (l == 3 || l == 10)
             continue;
-        iq rot = unit(-angle * (l - 3) / 7);
         for (int k = 0; k < 36; k++)
             W.grid[l][k] = mul(rot, mul(W.grid[l][k], W.grid[3][k]));
     }
@@ -267,7 +274,9 @@ static void HOT combine(int8_t *llr)
 }
 #undef W
 
-msg3_result msg3_decode(const msg3_window *window, int hz)
+// GCC folds the hot stages into this entry point. Keep the complete
+// receiver in IRAM so cold instruction fetches cannot delay PHICH.
+msg3_result HOT msg3_decode(const msg3_window *window, int hz)
 {
     msg3_result result = {0};
     demodulate(window, hz);

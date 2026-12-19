@@ -29,6 +29,10 @@ static inline iq mul(iq a, iq b)
 }
 
 // One radix-2 pass followed by three radix-4 passes.
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+IRAM_ATTR
+#endif
 void fft128(const iq *in, iq *out)
 {
     for (int i = 0; i < 128; i += 2) {

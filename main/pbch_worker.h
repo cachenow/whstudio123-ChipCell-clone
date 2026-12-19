@@ -38,7 +38,11 @@ typedef struct {
     unsigned msg3_due, msg3_captures, msg3_missed, msg3_collect_max;
     unsigned msg3_decoded, msg3_dmrs, msg3_crc, msg3_requests, msg3_max, msg3_iters;
     unsigned last_request_half, last_cause;
-    uint8_t contention_id[6];
+    // CPU0 publishes the CRC decision before synthesizing SF4. CPU1
+    // consumes only an exact half-frame match, then checks busy for IQ.
+    unsigned feedback, setup_ready, setup_render_max;
+    unsigned setup_due, setup_guard, setup_played, setup_late, setup_aborted, setup_mix_max;
+    unsigned phich_ack, phich_nack, phich_late, phich_max, feedback_submit, feedback_budget_min;
     unsigned ready_half, processed_half, render_max;
     unsigned planned, late, aborted, played, mix_max;
 #endif
@@ -66,6 +70,12 @@ static void process_msg3(unsigned half)
 {
     unsigned start = esp_cpu_get_cycle_count();
     msg3_result r = msg3_decode(&capture.msg3, tx_hz());
+    // In rehearsal force both ACK and NACK paths independently of the
+    // artificial ADC pattern. A real grant always uses the actual CRC.
+    bool synthetic = ra.rehearse && !r.request && (half % 32 != 13);
+    bool ack = synthetic || r.crc_ok;
+    unsigned outcome = (half << 2) | ((r.request || synthetic) ? 2u : 0u) | ack;
+    __atomic_store_n(&ra.feedback, outcome, __ATOMIC_RELEASE);
     unsigned elapsed = esp_cpu_get_cycle_count() - start;
     if (elapsed > ra.msg3_max)
         ra.msg3_max = elapsed;
@@ -78,7 +88,17 @@ static void process_msg3(unsigned half)
         ra.msg3_requests++;
         ra.last_cause = (r.mac[6] >> 1) & 7;
         ra.last_request_half = half;
-        memcpy(ra.contention_id, r.mac + 1, sizeof ra.contention_id);
+    }
+    if (r.request || synthetic) {
+        uint8_t id[6] = {0x50, half >> 8, half, ~half, half >> 1, 0x08};
+        if (r.request)
+            memcpy(id, r.mac + 1, sizeof id);
+        unsigned begin = esp_cpu_get_cycle_count();
+        if (setup_render(&capture.rar, id))
+            ra.setup_ready = half + 1;
+        unsigned cycles = esp_cpu_get_cycle_count() - begin;
+        if (cycles > ra.setup_render_max)
+            ra.setup_render_max = cycles;
     }
     __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
 }

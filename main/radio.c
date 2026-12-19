@@ -170,6 +170,12 @@ bool replay(bool rf, unsigned halves)
             // The next lead in odd SFNs needs only nine cold pages.
             // Even SFNs can require 126, so keep their staging window intact.
             bool listen = h % 4 == 2;
+#ifdef CONFIG_CHIPCELL_RAR
+            bool setup = ra.setup_due && ra.setup_due == h;
+            bool feedback = false;
+            if (setup)
+                listen = false;
+#endif
             if (!listen)
 #endif
                 stage_tail(&p, h);
@@ -196,12 +202,14 @@ bool replay(bool rf, unsigned halves)
 #ifdef CONFIG_CHIPCELL_RAR
             if (ra.msg3_due && h == ra.msg3_due) {
                 ra.msg3_due = 0;
+                unsigned captures = ra.msg3_captures;
                 if (!listen_msg3(&p, &profile, h, at, rf, &reason)) {
                     ok = false;
                     break;
                 }
+                feedback = ra.msg3_captures != captures && h + 1 < halves;
             }
-            if (stage_response(&p, h, at)) {
+            if (setup ? stage_setup(&p, h, at) : stage_response(&p, h, at)) {
                 tail_points = RAR_POINTS;
                 resume = h + 1 < halves;
             }
@@ -232,7 +240,11 @@ bool replay(bool rf, unsigned halves)
             }
 #ifdef CONFIG_CHIPCELL_PRACH
 #ifdef CONFIG_CHIPCELL_RAR
-            if (tail_points == RAR_POINTS) {
+            if (feedback)
+                feedback_after_sf9(&p, h);
+            if (setup && tail_points == RAR_POINTS) {
+                ra.setup_played++;
+            } else if (tail_points == RAR_POINTS) {
                 record_response(h, RAR_PLAYED);
                 ra.played++;
                 ra.msg3_due = h + 2;
@@ -264,6 +276,8 @@ bool replay(bool rf, unsigned halves)
             reason = "rar_rehearsal";
         else if (ra.msg3_missed || ra.msg3_captures != ra.msg3_decoded)
             reason = "msg3_incomplete";
+        else if (ra.phich_late || ra.setup_late || ra.setup_aborted || ra.setup_played != ra.phich_ack)
+            reason = "msg4_incomplete";
 #endif
         ok = false;
     }

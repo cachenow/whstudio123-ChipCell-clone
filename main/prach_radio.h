@@ -167,6 +167,14 @@ static bool listen_msg3(playback *p, const chipcell_rf_profile_t *profile, unsig
         if (b[CAP + i] != sentinel)
             return false;
     msg3_collect(&capture.msg3, b, ra.lag16);
+    // CPU0 only reads capture.msg3. CPU1 may restore bank B concurrently.
+    ra.feedback_submit = esp_cpu_get_cycle_count();
+    __atomic_store_n(&ra.busy, 1, __ATOMIC_RELEASE);
+    *reason = "msg3_submit";
+    if (xTaskNotify(renderer, MSG3_JOB | h, eSetValueWithoutOverwrite) != pdPASS) {
+        __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
+        return false;
+    }
     restore_tail(p, h);
     unsigned elapsed = esp_cpu_get_cycle_count() - start;
     if (elapsed > ra.msg3_collect_max)
@@ -174,21 +182,62 @@ static bool listen_msg3(playback *p, const chipcell_rf_profile_t *profile, unsig
     *reason = "msg3_restore_late";
     if ((int32_t)(at + S31_CPU_US(3928) - esp_cpu_get_cycle_count()) < 0)
         return false;
-    __atomic_store_n(&ra.busy, 1, __ATOMIC_RELEASE);
-    *reason = "msg3_submit";
-    if (xTaskNotify(renderer, MSG3_JOB | h, eSetValueWithoutOverwrite) != pdPASS) {
-        __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
-        return false;
-    }
     ra.msg3_captures++;
     return true;
+}
+
+// SF9 has finished playing. Both banks are CPU-accessible for 136 us.
+// Commit one signed PHICH delta in the prepared SF1, then release A.
+// Never wait for the PDSCH renderer here. A late decode defaults to NACK.
+static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h)
+{
+    unsigned start = esp_cpu_get_cycle_count();
+    unsigned budget = start - ra.feedback_submit;
+    if (!ra.feedback_budget_min || budget < ra.feedback_budget_min)
+        ra.feedback_budget_min = budget;
+    // Bits 31..2 identify the SF7 capture. Bits 1 and 0 separately
+    // authorize RRC setup and acknowledge the received transport block.
+    unsigned decision = __atomic_load_n(&ra.feedback, __ATOMIC_ACQUIRE);
+    bool ready = (decision >> 2) == h;
+    bool ack = ready && (decision & 1);
+    phich_apply(p, ack);
+    unsigned used = esp_cpu_get_cycle_count() - start;
+    if (used > ra.phich_max)
+        ra.phich_max = used;
+    ra.phich_late += !ready;
+    ra.phich_ack += ack;
+    ra.phich_nack += !ack;
+    if (ack && (decision & 2))
+        ra.setup_due = h + 1;
+}
+
+// SF4 takes the same bank as the SF3 preamble. Reserve this one
+// opportunity and the corresponding SF9 response together.
+static bool stage_setup(playback *p, unsigned h, unsigned at)
+{
+    ra.setup_due = 0;
+    ra.setup_guard = h + 1;
+    if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE) || ra.setup_ready != h) {
+        ra.setup_late++;
+        return false;
+    }
+    unsigned start = esp_cpu_get_cycle_count();
+    bool ok = setup_stage(p, &capture.rar, at + S31_CPU_US(3968 - 180));
+    unsigned cycles = esp_cpu_get_cycle_count() - start;
+    if (cycles > ra.setup_mix_max)
+        ra.setup_mix_max = cycles;
+    if (!ok) {
+        ra.setup_aborted++;
+        restore_tail(p, h);
+    }
+    return ok;
 }
 
 // Called only after the next lead has been prepared. The default SF9
 // remains valid until CPU0 publishes a positive result for this very half.
 static bool stage_response(playback *p, unsigned half, unsigned at)
 {
-    if (!rar_opportunity(half))
+    if (!rar_opportunity(half) || ra.setup_guard == half)
         return false;
     ra.planned++;
     // Leave 180 us for a full bank restore in case the mix runs long.
@@ -233,6 +282,14 @@ static bool ra_finish(bool rf)
            ra.msg3_iters, ra.msg3_collect_max, ra.msg3_max, ra.last_request_half, ra.last_cause);
     printf("RAR rf=%u slots=%u late=%u aborted=%u played=%u render_max_cycles=%u mix_max_cycles=%u\n", rf,
            ra.planned, ra.late, ra.aborted, ra.played, ra.render_max, ra.mix_max);
+    printf("MSG4 rf=%u ack=%u nack=%u feedback_late=%u feedback_max_cycles=%u budget_min_cycles=%u played=%u "
+           "late=%u "
+           "aborted=%u render_max_cycles=%u mix_max_cycles=%u\n",
+           rf, ra.phich_ack, ra.phich_nack, ra.phich_late, ra.phich_max, ra.feedback_budget_min,
+           ra.setup_played, ra.setup_late, ra.setup_aborted, ra.setup_render_max, ra.setup_mix_max);
+    if (!rf && (ra.phich_late || ra.setup_late || ra.setup_aborted || !ra.setup_played ||
+                ra.setup_played != ra.phich_ack || ra.phich_ack + ra.phich_nack != ra.msg3_captures))
+        return false;
     if (ra.msg3_captures != ra.msg3_decoded ||
         (!rf && (ra.msg3_missed || ra.played != ra.planned || ra.planned == 0)))
         return false;

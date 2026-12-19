@@ -25,12 +25,13 @@ menu "ChipCell"
             The separate response option is required to answer a preamble.
 
     config CHIPCELL_RAR
-        bool "Rehearse SF9 responses and answer detected preambles in shielded TX"
+        bool "Single-UE random access through RRCConnectionSetup"
         depends on CHIPCELL_PRACH
         default n
         help
             Enable a single-user, fixed-grant random access response.
             Dry runs use a synthetic RAPID to time the entire response path.
             With shielded TX enabled, a detected preamble may cause a phone
-            to transmit Msg3. Listen for the first Msg3 only. Registration is unavailable.
+            to transmit Msg3. Return PHICH feedback and send Msg4 for a valid
+            connection request. Registration is unavailable.
 endmenu
