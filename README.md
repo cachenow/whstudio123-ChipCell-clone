@@ -6,7 +6,7 @@ How much of an LTE cell fits inside a Wi-Fi microcontroller?
 
 ChipCell uses the ESP32-S31's own radio and two RISC-V cores to measure a reference cell, correct carrier offset and play a 5 MHz LTE TDD downlink. One core prepares the next system frame number while the other feeds two banks of RF SRAM. A single firmware image holds the waveform and runs the receiver. No external SDR or host IQ stream is required.
 
-**Experimental single-UE EPS attach through protected Attach Complete, verified with injected IQ.** The first networking goal is one phone loading a small web page over LTE through the board's Ethernet port. The wired interface can request an IPv4 lease for the board. Commercial phone interoperability remains unverified. The bearer configuration is signalled; user traffic and IP forwarding are not implemented.
+**The firmware implements EPS attach and IPv4 for one test UE.** With transmission off, the board has passed injected-IQ tests and a separate HTTP test with Linux endpoints over USB. A commercial handset and the physical Ethernet path still need a joint test.
 
 ## Build
 
@@ -112,13 +112,28 @@ One 512-byte buffer holds an initial SRB1 PDCP PDU, with a limit of 136 new gran
 
 ### Single test subscriber
 
-With RAR enabled, [the access handler](main/access.h) passes the first NAS message to [the EPS state machine](main/eps.c). Eight single-use vectors are prepared before RF starts. The profile is Milenage, AMF 8000, EEA2/EIA2, APN `babylte`, EPS bearer 5 and IPv4 172.16.0.2. An old local GUTI may trigger fresh AKA but cannot restore a session. No AUTS resynchronization, ESM information exchange, general RLC recovery or user plane is provided.
+With RAR enabled, [the access handler](main/access.h) passes the first NAS message to [the EPS state machine](main/eps.c). Eight single-use vectors are prepared before RF starts. The profile is Milenage, AMF 8000, EEA2/EIA2, APN `babylte`, EPS bearer 5 and IPv4 172.16.0.2. An old local GUTI may trigger fresh AKA but cannot restore a session. No AUTS resynchronization, ESM information exchange, or general RLC recovery is provided.
 
 Provision a dedicated test board separately. NVS namespace `chipcell` takes a 40-byte blob `subscriber` (8-byte encoded EPS mobile identity for a 15-digit IMSI, 16-byte K, 16-byte OPc) and a u64 `sqn` with the next unused 48-bit sequence number. It reserves 256 sequence numbers per broadcast before use; do not roll back the counter. This layout uses ordinary unencrypted lab NVS. Without a valid profile the firmware can only exercise the initial access path. Never publish NVS or a full flash dump.
 
 `EPS registered` requires a protected Attach Complete with the expected transaction and bearer acceptance. A single 512-byte assembly area serves SRB1 and SRB2 in sequence. After registration the board schedules neutral timing advance every 800 ms. `LINK active` records local state, not proof that the phone still hears the cell.
 
+### IPv4 on the single default bearer
+
+With PRACH, RAR, Ethernet, lwIP IPv4/ICMP and hardware AES enabled, `CONFIG_CHIPCELL_IP` defaults on. The RF switch remains independent. Use a dedicated lab uplink with DHCP and a subnet disjoint from `172.16.0.0/30`. Connect the cable before startup. The firmware advertises the first available IPv4 DNS server in the default bearer PCO at attach time. Start with a small ping to `172.16.0.1`, then an HTTP endpoint on the wired lab network. The UE is `172.16.0.2`. The Ethernet lease belongs to the board.
+
+- [DRB1](main/bearer.c) uses LCID 3, LCG1, 7-bit PDCP SN with EEA2, and in-order 10-bit RLC UM. A missing segment discards the affected packet. Only plain IPv4 headers with ICMP echo, TCP or UDP up to 1500 bytes are supported. IP fragments are dropped.
+- [The gateway](main/gateway.c) runs in the lwIP thread. Only a protected Attach Complete starts a session. Each direction queues two packets. A full queue drops traffic. The board limits NAPT to 32 entries. Replacing the session invalidates queued traffic and clears mappings. Use an isolated test network, as an attached device has access to routed destinations.
+- The radio and rendering tasks use static 6 KiB and 4 KiB stacks in high-speed SRAM. The four IP packet slots occupy 6,032 bytes of low-power RAM. Queue indices stay in high-speed SRAM.
+- Grants still carry 7 bytes up and 18 down, typically leaving 4 and 15 bytes for the respective PDCP streams. The current two new UL grants per 80 ms cap UL payload at 100 bytes/s before further overhead. Small exchanges are the intended workload. Bulk traffic and HTTPS may time out. There is no general downlink HARQ or idle-mode recovery.
+- At shutdown inspect `EPS registered`, `DRB up/down` (queued uplink IP packets and fully played downlink packets), `GATEWAY input/output` (packets submitted to lwIP and enqueued for LTE), `offline`, `drops`, and `dropped`. These counters do not confirm receipt at the other endpoint.
+
 ### What has been tested
+
+Two separate TX-off tests exercised IPv4 on the S31 at 320 MHz with a synthetic subscriber. Neither used a phone or a physical WAN.
+
+1. Injected srsRAN IQ after sample extraction passed 99/99 UL CRCs including registration. Local echo and scripted DNS, TCP and HTTP packets produced four byte-exact IP responses. The host independently decoded 20 regenerated downlink blocks at each of four offsets. An 84-byte echo took about 977 ms from SR to the final SF4.
+2. A diagnostic USB build exchanged dynamic MAC blocks and IP packets with two isolated Linux hosts. A real curl client verified 24 random response bytes from an HTTP server in 2.54 s. Deliberately dropping the first HTTP payload on the simulated WAN gave a 4.06 s transfer after TCP retransmission. This test bypassed user-data IQ decoding. The USB harness and synthetic credentials are excluded from this repository.
 
 A 64-second board replay completed 12,800 half-frames, one EPS attach (31/31 uplink CRCs, no forced grants or ACKs) and 78 scheduled timing refreshes. The test used synthetic PRACH, injected UE IQ and a synthetic subscriber. A separate srsRAN check decoded 64/64 SF4 blocks at four offsets. These are deterministic tests, not a live UE session.
 
