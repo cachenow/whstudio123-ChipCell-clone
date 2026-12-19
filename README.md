@@ -6,7 +6,7 @@ How much of an LTE cell fits inside a Wi-Fi microcontroller?
 
 ChipCell uses the ESP32-S31's own radio and two RISC-V cores to measure a reference cell, correct carrier offset and play a 5 MHz LTE TDD downlink. One core prepares the next system frame number while the other feeds two banks of RF SRAM. A single firmware image holds the waveform and runs the receiver. No external SDR or host IQ stream is required.
 
-**Experimental broadcast and single-phone access through RRCConnectionSetupComplete, verified with injected IQ.** The first networking goal is one phone loading a small web page over LTE through the board's Ethernet port. The wired interface can request an IPv4 lease for the board. Phone registration, a cellular data bearer and IP forwarding are still missing.
+**Experimental single-UE EPS attach through protected Attach Complete, verified with injected IQ.** The first networking goal is one phone loading a small web page over LTE through the board's Ethernet port. The wired interface can request an IPv4 lease for the board. Commercial phone interoperability remains unverified. The bearer configuration is signalled; user traffic and IP forwarding are not implemented.
 
 ## Build
 
@@ -40,7 +40,7 @@ idf.py --preview -p /dev/ttyACM0 flash monitor
 1. Connect Ethernet to a DHCP router. Look for `ETH link=up` and `ETH ipv4=...` on the serial console. The radio can run without a lease.
 2. Allow 60 seconds for a timed memory rehearsal. Supply an isolated normal-CP LTE TDD reference at 2330.0 or 2624.6 MHz. The receiver needs a decodable MIB. Each frequency gets up to 144 capture attempts with a 20-second search budget.
 3. On a stable result, the board restarts once, applies the correction and rehearses again. Expect `ChipCell state=dry_complete rf=off`. With no suitable reference it stops at `no_reference`. A timing failure stops playback. Read the last `PLAY` line for the failing stage.
-4. For the optional broadcast, use only an authorized, RF-isolated lab setup. Select **ChipCell → Enable a single 60-second broadcast** in `idf.py --preview menuconfig`, then build and flash. This setting persists. Power-up or hardware reset can trigger a calibration tone and one 60-second transmission after the checks pass. Disconnect power before opening the enclosure. The board cannot detect shielding.
+4. For the optional broadcast, use only an authorized, RF-isolated lab setup. Select **ChipCell → Enable a single timed broadcast** in `idf.py --preview menuconfig`, then build and flash. This setting persists. Power-up or hardware reset can trigger a calibration tone and one transmission (60–3,600 s; default 600 s) after the checks pass. Disconnect power before opening the enclosure. The board cannot detect shielding.
 
 The lab profile uses B41 at 2500 MHz, PCI 42, PLMN 00101, 25 RB, TDD configuration 1 and special subframe configuration 0. A successful run reports `tx_complete` and returns to idle. A completed playback counter alone cannot verify RF quality or phone reception.
 
@@ -104,7 +104,19 @@ One 512-byte buffer holds an initial SRB1 PDCP PDU, with a limit of 136 new gran
 - `SR` and `UL` distinguish dry-run overrides (`forced`) from detected requests and CRC passes. RF operation never forces success. `MSG4.feedback_late` covers both Msg3 and subsequent blocks.
 - `RLC` counts continuation grants, retries and transfers cut short by playback (`boundary`). `status` counts local playback. `complete` means a decoded SetupComplete; `attach` checks the mandatory containers of a plain Attach Request. No subscriber identity or NAS payload is logged.
 
+### Single test subscriber
+
+With RAR enabled, [the access handler](main/access.h) passes the first NAS message to [the EPS state machine](main/eps.c). Eight single-use vectors are prepared before RF starts. The profile is Milenage, AMF 8000, EEA2/EIA2, APN `babylte`, EPS bearer 5 and IPv4 172.16.0.2. An old local GUTI may trigger fresh AKA but cannot restore a session. No AUTS resynchronization, ESM information exchange, general RLC recovery or user plane is provided.
+
+Provision a dedicated test board separately. NVS namespace `chipcell` takes a 40-byte blob `subscriber` (8-byte encoded EPS mobile identity for a 15-digit IMSI, 16-byte K, 16-byte OPc) and a u64 `sqn` with the next unused 48-bit sequence number. It reserves 256 sequence numbers per broadcast before use; do not roll back the counter. This layout uses ordinary unencrypted lab NVS. Without a valid profile the firmware can only exercise the initial access path. Never publish NVS or a full flash dump.
+
+`EPS registered` requires a protected Attach Complete with the expected transaction and bearer acceptance. A single 512-byte assembly area serves SRB1 and SRB2 in sequence. After registration the board schedules neutral timing advance every 800 ms. `LINK active` records local state, not proof that the phone still hears the cell.
+
 ### What has been tested
+
+A 64-second board replay completed 12,800 half-frames, one EPS attach (31/31 uplink CRCs, no forced grants or ACKs) and 78 scheduled timing refreshes. The test used synthetic PRACH, injected UE IQ and a synthetic subscriber. A separate srsRAN check decoded 64/64 SF4 blocks at four offsets. These are deterministic tests, not a live UE session.
+
+Earlier access-only measurements:
 
 The TX-off firmware with Ethernet enabled ran 12,000 half-frames in 60 seconds at 320 MHz without PSRAM. It exercised 964 synthetic grants and 322 retries without missed captures or late feedback. Minimum free heap was 37,044 bytes. This rehearsal uses forced decisions and measures timing only.
 
