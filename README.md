@@ -6,7 +6,7 @@ How much of an LTE cell fits inside a Wi-Fi microcontroller?
 
 ChipCell uses the ESP32-S31's own radio and two RISC-V cores to measure a reference cell, correct carrier offset and play a 5 MHz LTE TDD downlink. One core prepares the next system frame number while the other feeds two banks of RF SRAM. A single firmware image holds the waveform and runs the receiver. No external SDR or host IQ stream is required.
 
-**Experimental broadcast and single-phone access through the first scheduled uplink after Msg4.** The first networking goal is one phone loading a small web page over LTE through the board's Ethernet port. The wired interface can request an IPv4 lease for the board. Phone registration, a cellular data bearer and IP forwarding are still missing.
+**Experimental broadcast and single-phone access through RRCConnectionSetupComplete, verified with injected IQ.** The first networking goal is one phone loading a small web page over LTE through the board's Ethernet port. The wired interface can request an IPv4 lease for the board. Phone registration, a cellular data bearer and IP forwarding are still missing.
 
 ## Build
 
@@ -54,7 +54,7 @@ After RF shutdown, check the `PRACH` summary. With preamble monitoring alone, a 
 
 ### Optional single-phone access experiment
 
-`CONFIG_CHIPCELL_RAR` requires PRACH and defaults to off. With TX off, startup exercises detection and forces synthetic responses at eligible opportunities. With shielded TX enabled, a detected preamble can trigger a real SF9 downlink response, which may cause a phone to transmit Msg3. Use an isolated test phone and RF enclosure. ChipCell replies with Msg4 and can schedule one seven-byte uplink block after a scheduling request. SetupComplete reception, HARQ retransmissions and registration are still missing.
+`CONFIG_CHIPCELL_RAR` requires PRACH and defaults to off. With TX off, startup exercises detection and forces synthetic responses at eligible opportunities. With shielded TX enabled, a detected preamble can trigger a real SF9 downlink response, which may cause a phone to transmit Msg3. Use an isolated test phone and RF enclosure. ChipCell replies with Msg4, schedules seven-byte uplink blocks and extracts the initial NAS message. A received Attach Request does not register a phone.
 
 - SF3 uses format 0. SF9 uses RA-RNTI 4, DCI 1A, central PRBs 11–13 and a 56-bit RAR. The grant uses temporary C-RNTI `0x1234`, three PRBs and MCS 0. Only one phone and timing advance 0–17 are supported.
 - The firmware reserves the last odd frame in each 80 ms cycle for SIB2 preparation. Msg4 also reserves the preceding SF3 capture and corresponding RAR opportunity because it shares bank B. During RF operation, only current-frame detections qualify. A late result leaves the original SF9 in place. A partial write requires a full restore before the TX deadline.
@@ -84,7 +84,7 @@ Two padding subheaders, a contention resolution CE subheader and a CCCH subheade
 
 Check `MSG4` for zero `feedback_late`, `late` and `aborted` counts. The minimum interval from CPU1 submission to CRC decision readout, including handoff, is `budget_min_cycles`. The `played` count measures local completion only. A host srsRAN UE verified 2,048 Msg4 blocks and 2,048 PHICH responses at four carrier offsets. Over-the-air phone testing is outstanding.
 
-### First scheduled uplink after Msg4
+### From Msg4 to SetupComplete
 
 Msg4 configures PUCCH format 1, resource 0 and SR index 12. A phone can request resources in SF7 every 10 ms. The detector samples 64 points per symbol over 13 symbols and correlates the two slots separately to allow independent phases at opposite band edges. Its normalized score threshold is 400 out of 1,000. Sparse sampling assumes one isolated UE.
 
@@ -95,15 +95,22 @@ Msg4 configures PUCCH format 1, resource 0 and SR index 12. A phone can request 
 | M+1 | 7 | Receive a 56-bit block using the same PUSCH decoder |
 | M+2 | 1 | Send PHICH ACK or NACK |
 
-M is the frame of the detected SR. The firmware suspends new random access while waiting. It checks three odd-frame opportunities per full 80 ms window, skipping SIB2 preparation. It suppresses grants too close to the playback boundary for feedback. Only a played grant arms reception. Msg4 HARQ feedback from the UE, repeated grants and RLC reassembly remain open.
+M is the frame of the detected SR. The firmware suspends new random access while waiting. It checks three odd-frame opportunities per full 80 ms window, skipping SIB2 preparation. It suppresses grants too close to the playback boundary for feedback. Only a played grant arms reception.
 
-- `SR` distinguishes detected requests (`hits`) from forced dry-run grants (`forced`). RF operation never forces a grant.
-- `UL` reports capture, decoding, CRC and feedback. `UL_MAC` counts buffer status reports, SRB1 data and candidate initial RLC AM headers. PHICH depends on a timely CRC decision regardless of higher-layer support.
-- The feedback deadline and late count in `MSG4` cover both Msg3 and the scheduled uplink. ACK/NACK counters are separate in `MSG4` and `UL`.
+Before granting a new block, reserve both its first reception and the first synchronous retry. An SR that would conflict with SIB2 preparation is retained for 40 ms. Consecutive successful blocks are normally 20 or 60 ms apart. The fixed SF7 process toggles NDI for each new block. On a timely CRC failure it listens again 10 ms later without a new grant, combining RV 0, 2, 3, 1 in a 252-byte buffer. Playback end, a late decision, a collision with SIB2 preparation or exhaustion of three retries can end the transfer. Msg3 retransmission and UE feedback for downlink HARQ are not implemented.
+
+One 512-byte buffer holds an initial SRB1 PDCP PDU, with a limit of 136 new grants. RLC AM accepts consecutive segments from SN 0, ignores duplicates and stops on a gap, resegmentation or a length indicator. After reassembly the receiver checks the initial PDCP header, zero MAC-I and the RRC root fields, then extracts NAS in place. Optional non-critical extensions are opaque. A complete message triggers a cumulative RLC STATUS in SF4. There is no general RLC retransmission window.
+
+- `SR` and `UL` distinguish dry-run overrides (`forced`) from detected requests and CRC passes. RF operation never forces success. `MSG4.feedback_late` covers both Msg3 and subsequent blocks.
+- `RLC` counts continuation grants, retries and transfers cut short by playback (`boundary`). `status` counts local playback. `complete` means a decoded SetupComplete; `attach` checks the mandatory containers of a plain Attach Request. No subscriber identity or NAS payload is logged.
 
 ### What has been tested
 
-A 60-second TX-off run at 320 MHz with Ethernet and no PSRAM exercised 1,124 forced grants and their uplink windows without missed captures or feedback. A separate board build injected the same valid IQ set after extraction with synthetic ACK and forced grants disabled. All 75 trials detected the SR, matched the decoded bytes and identified a short buffer status report and the start of an SRB1 PDU. At four offsets, host tests detected 1,440 target SRs with no triggers on 4,320 other-resource or noise examples. A reference srsRAN UE decoded 512 grants. Phone reception over the air and a complete RRCConnectionSetupComplete remain unverified.
+The TX-off firmware with Ethernet enabled ran 12,000 half-frames in 60 seconds at 320 MHz without PSRAM. It exercised 964 synthetic grants and 322 retries without missed captures or late feedback. Minimum free heap was 37,044 bytes. This rehearsal uses forced decisions and measures timing only.
+
+A dedicated TX-off board build injected srsRAN-generated IQ after sample extraction at 320 MHz. During eight seconds it detected 23 scheduling requests and recovered 12 deliberately erased first transmissions. All 177 decoded blocks matched the source, with no forced acknowledgements. There were 22 complete eight-block messages with byte-exact 21-byte NAS payloads, plus one block of a final message at cutoff. The preamble stimulus was synthetic. This does not test the analog link or phone interoperability.
+
+Host tests decoded 512 alternating NDI grants and 512 RLC STATUS blocks at four carrier offsets using a reference srsRAN UE. Six RRC examples spanned 8–39 uplink blocks. In an artificial erasure test, only the two pilot symbols and two data symbols survived in each reception. Neither RV0 nor RV2 decoded alone in any of 2,200 pairs; soft combining recovered 2,072 byte-exact blocks. This is not a channel error rate estimate. The host tools and test vectors are separate from the firmware.
 
 ## Inside the firmware
 
@@ -114,9 +121,10 @@ A 60-second TX-off run at 320 MHz with Ethernet and no PSRAM exercised 1,124 for
 | [main/radio.c](main/radio.c) | Hardware playback and deadline checks |
 | [main/prach_radio.h](main/prach_radio.h) | SF3 capture, buffer restoration and bounded diagnostics |
 | [main/prach.c](main/prach.c) and [main/rar.h](main/rar.h) | Preamble correlation and MAC response packing |
-| [main/rar_tx.c](main/rar_tx.c) | Fixed-grant RAR and Msg4 coding and waveform generation |
+| [main/rar_tx.c](main/rar_tx.c) | Fixed-grant RAR, Msg4 and RLC STATUS coding and waveform generation |
 | [main/msg3.c](main/msg3.c) | Shared PUSCH receiver and Msg3 UL-CCCH validation |
 | [main/sr.c](main/sr.c), [main/first_ul.h](main/first_ul.h) | Scheduling requests and initial uplink MAC parsing |
+| [main/connection.c](main/connection.c) | Bounded SRB1 reassembly and initial NAS extraction |
 | [main/replay.c](main/replay.c) | IQ expansion, PBCH overlay and carrier correction |
 | [main/waveform](main/waveform) | Fixed signal tables for this cell and RF memory checks |
 | [main/ethernet.c](main/ethernet.c) | RGMII, PHY configuration and DHCP |
