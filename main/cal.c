@@ -10,7 +10,7 @@
 #define TAU 6.28318530718f
 enum { RATE = 1920000, NT = 72, N = (RX_WORDS - NT) * 3 / 25, PSS = 2204 };
 typedef struct {
-    iq samples[N], time[128], bins[128], pss[62], grid[4][72], h[2][72];
+    iq samples[N], time[128], bins[128], pss[62], grid[5][72], h[2][72], late[72];
     iq taps[3][NT];
     float llr[480], soft[120], metrics[2][64];
     uint64_t trace[40];
@@ -57,7 +57,8 @@ static iq zc(int id, int k)
 
 // Tables regenerated only when changing RX mode (bank A is reused by PLAY).
 typedef struct {
-    iq ref[3][3][128];
+    // Half-subcarrier steps keep a ~7.5 kHz offset close to a template.
+    iq ref[3][5][128];
     int8_t sss[3][168][62];
 } patterns;
 #ifdef ESP_PLATFORM
@@ -91,9 +92,9 @@ void cal_init(void)
         for (int j = 0; j < 62; j++)
             W.time[(j - 31 + (j >= 31)) & 127] = conjq(zc(id, j));
         fft128(W.time, W.bins);
-        for (int f = -1; f <= 1; f++)
+        for (int f = -2; f <= 2; f++)
             for (int j = 0; j < 128; j++)
-                T.ref[id][1 + f][j] = prod(W.bins[j], unit(-TAU * f * j / 128));
+                T.ref[id][2 + f][j] = prod(W.bins[j], unit(-TAU * f * j / 256));
     }
 }
 
@@ -138,15 +139,15 @@ static iq dot(int t, const iq *ref, int count)
     return sum;
 }
 
-static int sync_peak(reading *r, int pci)
+static int sync_peak(reading *r, int root)
 {
     float energy = 0;
     int id = -1, coarse = 0;
     // Only search PSS positions for which the preceding PBCH also fits.
-    // A verified reference predicts PSS near 1920. Search only the
-    // known root and a +/- 50 us window until that prediction expires.
-    int first = pci < 0 ? 1245 : 1920 - 96;
-    int last = pci < 0 ? N - 128 : 1920 + 96;
+    // A timing hint or a verified reference predicts PSS near 1920.
+    // Search only its root in a +/- 50 us window until it expires.
+    int first = root < 0 ? 1245 : 1920 - 96;
+    int last = root < 0 ? N - 128 : 1920 + 96;
     for (int t = first; t <= last; t++) {
         if (t == first)
             for (int i = 0; i < 128; i++)
@@ -155,8 +156,8 @@ static int sync_peak(reading *r, int pci)
             energy += power(W.samples[t + 127]) - power(W.samples[t - 1]);
         if (energy < 1)
             continue;
-        for (int a = pci < 0 ? 0 : pci % 3; a < 3; a += pci < 0 ? 1 : 3)
-            for (int f = 0; f < 3; f++) {
+        for (int a = root < 0 ? 0 : root; a < 3; a += root < 0 ? 1 : 3)
+            for (int f = 0; f < 5; f++) {
                 float metric = power(dot(t, T.ref[a][f], 128)) / (128 * 62 * energy);
                 if (metric > r->pss) {
                     r->pss = metric;
@@ -170,7 +171,7 @@ static int sync_peak(reading *r, int pci)
         return -1;
     const iq *p = T.ref[id][coarse];
     iq a = dot(r->peak, p, 64), b = dot(r->peak + 64, p + 64, 64);
-    r->hz = (coarse - 1) * 15000 + angle(prod(b, conjq(a))) * 30000 / TAU;
+    r->hz = (coarse - 2) * 7500 + angle(prod(b, conjq(a))) * 30000 / TAU;
     // CP phase is modulo 15 kHz. Resolve its ambiguity with the PSS estimate.
     iq cp = {0};
     for (int j = 7; j <= 16; j++) {
@@ -197,7 +198,7 @@ static void symbol(int start, int l, float hz, iq *dest)
         dest[i] = W.bins[(i - 36 + (i >= 36)) & 127];
 }
 
-static bool secondary(int id, reading *r)
+static bool secondary(int id, reading *r, int pci)
 {
     int start = r->peak - PSS;
     symbol(start, 16, r->hz, W.grid[0]);
@@ -213,7 +214,11 @@ static bool secondary(int id, reading *r)
     if (a * b <= 0)
         return false;
     // Only subframe zero contains PBCH. SSS from sf5 has reversed sequences.
-    for (int n = 0; n < 168; n++) {
+    // After CRC lock the cell is known. Test just its sequence, keeping
+    // the PBCH CRC and frame-number checks even for weaker SSS peaks.
+    int first = pci < 0 ? 0 : pci / 3;
+    int end = pci < 0 ? 168 : first + 1;
+    for (int n = first; n < end; n++) {
         iq sum = {0};
         for (int j = 0; j < 62; j++) {
             int sign = T.sss[id][n][j];
@@ -226,7 +231,7 @@ static bool secondary(int id, reading *r)
             r->pci = 3 * n + id;
         }
     }
-    if (r->sss < .12f)
+    if (r->sss < (pci < 0 && r->pss < CAL_PSS_HINT ? .12f : .075f))
         return false;
     iq phase = {0};
     for (int j = 0; j < 62; j++) {
@@ -299,7 +304,7 @@ static void refine(reading *r)
     r->crs = power(sum) / (a * b + 1e-15f);
     float delta = angle(sum) * (RATE / (548 * TAU));
     if (r->crs > .5f && fabsf(delta) < 400)
-        r->hz += delta;
+        r->hz += .5f * delta;
 }
 
 // Tail-biting K=7 Viterbi. Warm the metrics for two trellis turns, trace the
@@ -411,11 +416,20 @@ bool cal_search(const uint32_t *raw, int offset_hz, reading *r)
 
 bool cal_track(const uint32_t *raw, int offset_hz, int pci, reading *r)
 {
+    return cal_probe(raw, offset_hz, pci, pci < 0 ? -1 : pci % 3, r);
+}
+
+bool cal_probe(const uint32_t *raw, int offset_hz, int pci, int root, reading *r)
+{
     *r = (reading){.pci = -1, .sfn = -1};
-    extract(raw, offset_hz);
-    int id = sync_peak(r, pci);
-    if (id < 0 || !secondary(id, r) || (pci >= 0 && r->pci != pci))
+    if (pci > 503 || pci < -1 || root < -1 || root > 2 || (pci >= 0 && root != pci % 3))
         return false;
+    extract(raw, offset_hz);
+    int id = sync_peak(r, root);
+    r->pss_found = id >= 0;
+    if (id < 0 || !secondary(id, r, pci))
+        return false;
+    r->pbch_attempted = true;
     refine(r);
     // Weak cells may have noisy CP phase and a 4.66 kHz SSS/PSS
     // ambiguity. Resolve it with the channel-coded broadcast, never by
@@ -426,12 +440,23 @@ bool cal_track(const uint32_t *raw, int offset_hz, int pci, reading *r)
         r->hz = base + offsets[pass];
         if (fabsf(r->hz) > 20000)
             continue;
-        for (int l = 0; l < 4; l++)
+        // Slot 1 CRS symbols 0 and 4 bracket the broadcast. Combine both
+        // estimates after derotation. A common scale does not affect Viterbi.
+        for (int l = 0; l < 5; l++)
             symbol(r->peak - PSS, 7 + l, r->hz, W.grid[l]);
-        for (int p = 0; p < 2; p++)
+        for (int p = 0; p < 2; p++) {
             pilots(W.grid[0], r->pci, 0, p, W.h[p]);
-        if (decode_mib(r, 1) || decode_mib(r, 2))
+            pilots(W.grid[4], r->pci, 4, p, W.late);
+            for (int k = 0; k < 72; k++)
+                W.h[p][k] = plus(W.h[p][k], W.late[k]);
+        }
+        if (decode_mib(r, 1) || decode_mib(r, 2)) {
+            // +/-320 Hz probes aid decoding but do not measure CFO.
+            // Only the last two hypotheses resolve a full phase turn.
+            if (pass < 3)
+                r->hz = base;
             return true;
+        }
     }
     r->hz = base;
     return false;
