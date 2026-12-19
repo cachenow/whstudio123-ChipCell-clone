@@ -133,14 +133,21 @@ static bool submit_ra(unsigned h)
 // SF7 has a single owner. Suppress new random access
 // until the SR window expires or the current transfer ends.
 enum sf7_kind { SF7_NONE, SF7_MSG3, SF7_SR, SF7_UL, SF7_GRANT };
+// Admit a new block only if both its first transmission and the first
+// synchronous retry have an ADC window and a subsequent PHICH slot.
+// From phase 11, phase 15 belongs to SIB2; retain the SR until phase 3.
+static unsigned grant_half(unsigned h)
+{
+    return (h + 4) % HALF_COUNT == 15 ? h + 8 : h;
+}
 static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
 {
     if (ra.msg3_due && ra.msg3_due == h)
         return SF7_MSG3;
     if (ra.ul_due && ra.ul_due == h)
         return SF7_UL;
-    if (ra.pending && rar_opportunity(h)) {
-        if (h + 3 < halves)
+    if (ra.pending && rar_opportunity(h) && grant_half(h) == h) {
+        if (h + 5 < halves)
             return SF7_GRANT;
         ra.pending = false;
         ra.deadlines++;
@@ -151,7 +158,7 @@ static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
     }
     // Sample alternate SR occasions, never the SIB2 staging window.
     // SF1 in h+1 grants SF7 in h+2, PHICH follows in h+3.
-    return ra.sr_until && rar_opportunity(h) && h + 3 < halves ? SF7_SR : SF7_NONE;
+    return ra.sr_until && rar_opportunity(h) && grant_half(h) + 5 < halves ? SF7_SR : SF7_NONE;
 }
 
 // Both SR and continuation use the same PID (SF7). Toggle NDI only
@@ -229,6 +236,11 @@ static bool listen_sf7(playback *p, const chipcell_rf_profile_t *profile, unsign
             return true;
         ra.ndi = false;
         ra.session_blocks = 0;
+        if (grant_half(h) != h) {
+            ra.sr_until = 0;
+            ra.pending = true;
+            return true;
+        }
         return schedule_block(p, h, at, reason);
     }
     ra.job_round = ra.round;
