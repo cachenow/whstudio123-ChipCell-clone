@@ -6,7 +6,7 @@ How much of an LTE cell fits inside a Wi-Fi microcontroller?
 
 ChipCell uses the ESP32-S31's own radio and two RISC-V cores to measure a reference cell, correct carrier offset and play a 5 MHz LTE TDD downlink. One core prepares the next system frame number while the other feeds two banks of RF SRAM. A single firmware image holds the waveform and runs the receiver. No external SDR or host IQ stream is required.
 
-**Experimental broadcast and optional random access monitoring.** The first networking goal is one phone loading a small web page over LTE through the board's Ethernet port. The wired interface can request an IPv4 lease for the board. Phone registration, a cellular data bearer and IP forwarding are still missing.
+**Experimental broadcast, preamble monitoring and optional random access responses.** The first networking goal is one phone loading a small web page over LTE through the board's Ethernet port. The wired interface can request an IPv4 lease for the board. Phone registration, a cellular data bearer and IP forwarding are still missing.
 
 ## Build
 
@@ -50,7 +50,16 @@ Enable `CONFIG_CHIPCELL_PRACH` in the ChipCell menu to rehearse the buffer hando
 
 The current SIB2 offers PRACH in subframe 3 every 10 ms. The receiver covers odd frame numbers only, once per 20 ms. This leaves the longer flash reads in even frames undisturbed. CPU1 takes a bounded 16 Msps snapshot into bank B, copies selected sample pairs to 8 KiB of SRAM and restores all 108 downlink pages before SF4. CPU0 runs a 1,024-point correlation after SF4. The two-sample averaging stage is intended for an isolated single phone. Its rejection of other channels is limited.
 
-After RF shutdown, check the `PRACH` summary. A full 60 s run should have 3,000 captures and analyses, zero skips. Cycle counts use 320 cycles per microsecond. Up to 16 recent `PRACH_HIT` records show candidate preamble IDs, residual delay in 16 Msps samples and a seven-byte MAC response preview. The delay includes unmeasured hardware latency. The preview uses a fixed temporary identifier and a three-PRB Msg3 grant at MCS 0. `sent=0` means the response never went on air. Preamble detection, radio turnaround and gain still need verification on hardware with a phone.
+After RF shutdown, check the `PRACH` summary. A full 60 s run should have 3,000 captures and analyses with zero skips. Cycle counts use 320 cycles per microsecond. Up to 16 recent `PRACH_HIT` records show the candidate preamble ID, residual delay in 16 Msps samples, seven-byte response and disposition. The delay includes unmeasured hardware latency.
+
+### Optional Msg2 experiment
+
+`CONFIG_CHIPCELL_RAR` requires PRACH and defaults to off. With TX off, startup exercises detection and forces synthetic responses at eligible opportunities. With shielded TX enabled, a detected preamble can trigger a real SF9 downlink response, which may cause a phone to transmit Msg3. Use an isolated test phone and RF enclosure. ChipCell cannot yet receive Msg3, establish RRC or register a phone.
+
+- SF3 uses format 0. SF9 uses RA-RNTI 4, DCI 1A, central PRBs 11–13 and a 56-bit RAR. The grant uses temporary C-RNTI `0x1234`, three PRBs and MCS 0. Only one phone and timing advance 0–17 are supported.
+- The firmware reserves the last odd frame in each 80 ms cycle for SIB2 preparation. A 60 s rehearsal must complete all 2,250 eligible responses. During RF operation, only current-frame detections qualify. A late result leaves the original SF9 in place. A partial write requires a full restore before the TX deadline.
+- Check `RAR` for slot, deadline and playback counters. Per-hit `response` values include `monitor`, `reserved`, `unplayed`, `late`, `aborted` and `played`. Playback completion only measures the local radio. The lab waveform ends 128 samples (8 µs) early for the bank switch. The last symbol is truncated.
+- The host srsRAN UE decoded 4,608 generated responses with added noise (20 dB average subframe SNR, known timing and carrier compensation). The S31 timing budget, RF transition and reception by a phone remain unverified.
 
 ## Inside the firmware
 
@@ -60,7 +69,8 @@ After RF shutdown, check the `PRACH` summary. A full 60 s run should have 3,000 
 | [main/cal.c](main/cal.c) | 16 to 1.92 Msps conversion, PSS/SSS, PBCH and frequency estimation |
 | [main/radio.c](main/radio.c) | Hardware playback and deadline checks |
 | [main/prach_radio.h](main/prach_radio.h) | SF3 capture, buffer restoration and bounded diagnostics |
-| [main/prach.c](main/prach.c) and [main/rar.h](main/rar.h) | Preamble correlation and MAC response preview |
+| [main/prach.c](main/prach.c) and [main/rar.h](main/rar.h) | Preamble correlation and MAC response packing |
+| [main/rar_tx.c](main/rar_tx.c) | Fixed-grant RAR coding and SF9 waveform generation |
 | [main/replay.c](main/replay.c) | IQ expansion, PBCH overlay and carrier correction |
 | [main/waveform](main/waveform) | Fixed signal tables for this cell and RF memory checks |
 | [main/ethernet.c](main/ethernet.c) | RGMII, PHY configuration and DHCP |
