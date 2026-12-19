@@ -18,7 +18,7 @@ enum {
 typedef struct {
     uint32_t *a, *b;
     unsigned cached;
-    bool dirty_tail, dirty_phich;
+    bool dirty_tail, dirty_phich, dirty_grant;
 } playback;
 int tx_hz(void);
 bool set_tx_hz(int hz);

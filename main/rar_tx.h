@@ -14,6 +14,8 @@ void rar_tx_init(void);
 // Both localized grants use PRBs 11..13 and the same 128-point IFFT.
 bool setup_render(rar_window *out, const uint8_t identity[6]);
 bool setup_stage(playback *p, const rar_window *in, uint32_t deadline);
+enum { CONTROL_SAMPLES = 2292 };
+bool grant_write(playback *p, const int8_t *control, unsigned deadline);
 void phich_prepare(const int8_t *delta);
 void phich_apply(playback *p, bool ack);
 bool rar_render(rar_window *out, const uint8_t pdu[RAR_BYTES]);

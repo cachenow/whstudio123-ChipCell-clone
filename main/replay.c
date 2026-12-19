@@ -195,9 +195,11 @@ void stage_base(playback *p, unsigned half)
     const uint16_t *ids = schedule + (half % HALF_COUNT) * HALF;
     fill(p->a, ids, LEAD, half % HALF_COUNT ? ids - HALF : 0, half & 1);
 #ifdef CONFIG_CHIPCELL_RAR
-    if (p->dirty_phich) {
+    if (p->dirty_grant || p->dirty_phich) {
         // Delta staging must not retain the previous UE feedback.
-        fill(p->a + PHICH_START, ids + PHICH_START / PAGE, PHICH_SAMPLES / PAGE, NULL, false);
+        unsigned pages = p->dirty_grant ? (CONTROL_SAMPLES + PAGE - 1) / PAGE : PHICH_SAMPLES / PAGE;
+        fill(p->a + PHICH_START, ids + PHICH_START / PAGE, pages, NULL, false);
+        p->dirty_grant = false;
         p->dirty_phich = false;
     }
 #endif
@@ -313,6 +315,22 @@ static inline bool mix_expired(uint32_t deadline)
     (void)deadline;
     return false;
 #endif
+}
+
+// The SF1 grant replaces only PCFICH, CRS and PDCCH symbols.
+// Keep PSS in the third DwPTS symbol intact. A timeout cancels playback.
+bool HOT grant_write(playback *p, const int8_t *control, unsigned deadline)
+{
+    _Static_assert(PHICH_START + CONTROL_SAMPLES <= LEAD * PAGE, "grant bounds");
+    uint32_t phase = PHICH_START * increment;
+    for (unsigned j = 0; j < CONTROL_SAMPLES; j++, phase += increment) {
+        if (!(j % PAGE) && mix_expired(deadline))
+            return false;
+        uint32_t v = expand(control + 2 * j);
+        p->a[PHICH_START + j] = increment ? rotate(v, phase) : v;
+    }
+    p->dirty_grant = true;
+    return true;
 }
 
 // 275 low-rate samples encompass CFI=2. Start at ceil(275*25/3).
