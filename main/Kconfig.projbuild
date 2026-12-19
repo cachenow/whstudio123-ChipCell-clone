@@ -1,0 +1,11 @@
+menu "ChipCell"
+    config CHIPCELL_SHIELDED_TX
+        bool "Enable a single 60-second broadcast on boot (shielded lab only)"
+        default n
+        help
+            Keep this disabled for receive and timing checks. Enabling it
+            allows a calibration tone and a single 2500 MHz LTE broadcast
+            after a reference lock and successful rehearsal. Every power-on
+            or external reset can start another run. The board cannot sense
+            whether the RF path is isolated.
+endmenu

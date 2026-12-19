@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "replay.h"
+#include "rf_copy.h"
+#include "dl.h"
+
+#include <math.h>
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#define HOT IRAM_ATTR
+#else
+#define HOT
+#endif
+
+enum {
+    RESIDENT = sizeof(pages) / sizeof(*pages) / PAGE - 1,
+    COUNT = RESIDENT + 1 + sizeof(cold) / (2 * PAGE),
+    A_CACHE = A_WORDS / PAGE - LEAD,
+    FIRST = 8000,
+    END = FIRST + 4575
+};
+static const uint32_t *lookup[RESIDENT + 1];
+_Static_assert(sizeof(schedule) / sizeof(*schedule) == HALF_COUNT * HALF, "bad index");
+_Static_assert(RESIDENT <= A_CACHE + B_WORDS / PAGE - TAIL, "bad cache size");
+_Static_assert(sizeof(mib_samples) == 1024 * 1124, "incomplete SFN cycle");
+_Static_assert(END <= LEAD * PAGE, "PBCH outside lead");
+
+// Correction relative to the build-time waveform. Whole cycles per half-frame
+// allow pre-rotation of hot pages once, before timed playback starts.
+static int16_t pbch[2 * (END - FIRST)] __attribute__((aligned(64)));
+static int correction;
+static uint32_t increment;
+static int16_t lut[1024][2];
+static int32_t cold_lut[1024][2];
+int tx_hz(void)
+{
+    return correction;
+}
+
+bool set_tx_hz(int hz)
+{
+    if (hz < -20000 || hz > 20000 || hz % 200)
+        return false;
+    increment = (uint32_t)llround(hz * (4294967296. / 16000000));
+    for (int i = 0; i < 1024; i++) {
+        float a = 6.28318530718f * i / 1024;
+        lut[i][0] = lroundf(16384 * cosf(a));
+        lut[i][1] = lroundf(16384 * sinf(a));
+        // Merge the cold-page 3x expansion with the complex rotation.
+        cold_lut[i][0] = 3 * lut[i][0];
+        cold_lut[i][1] = 3 * lut[i][1];
+    }
+    correction = hz;
+    return true;
+}
+
+static inline uint32_t pack(int i, int q)
+{
+    return ((uint32_t)i & 1023u) | (((uint32_t)q & 1023u) << 10);
+}
+
+static inline uint32_t rotate(uint32_t x, uint32_t phase)
+{
+    int i = (int)((x ^ 512) & 1023) - 512, q = (int)(((x >> 10) ^ 512) & 1023) - 512;
+    const int16_t *v = lut[phase >> 22];
+    return pack((i * v[0] - q * v[1] + 8192) >> 14, (i * v[1] + q * v[0] + 8192) >> 14);
+}
+
+bool preload(playback *p, uint32_t *a, uint32_t *b)
+{
+    *p = (playback){a, b, 0};
+    unsigned short pos[RESIDENT + 1] = {0};
+    for (unsigned i = 0; i < HALF_COUNT * HALF; i++) {
+        int id = schedule[i];
+        if (id >= COUNT)
+            return false;
+        if (id && id <= RESIDENT) {
+            if (pos[id] && pos[id] != 1 + i % HALF)
+                return false;
+            pos[id] = 1 + i % HALF;
+        }
+    }
+    for (unsigned id = 1; id <= RESIDENT; id++) {
+        unsigned j = id - 1;
+        uint32_t *dst = j < A_CACHE ? a + (LEAD + j) * PAGE : b + (TAIL + j - A_CACHE) * PAGE;
+        s31_rf_copy_words(dst, pages + id * PAGE, PAGE);
+        if (increment)
+            for (unsigned k = 0; k < PAGE; k++)
+                dst[k] = rotate(dst[k], ((pos[id] - 1) * PAGE + k) * increment);
+        lookup[id] = dst;
+        p->cached++;
+    }
+    return true;
+}
+
+static inline uint32_t expand(const int8_t *in)
+{
+    return pack(3 * in[0], 3 * in[1]);
+}
+
+// Keep repeated pages in native format. Infrequent pages need half as many
+// flash reads. Restage all pages touched by the previous dynamic PBCH.
+static void HOT fill(uint32_t *dst, const uint16_t *ids, unsigned count, const uint16_t *prev, bool dirty)
+{
+    for (unsigned i = 0; i < count; i++, dst += PAGE) {
+        if (prev && ids[i] == prev[i] && !(dirty && i >= FIRST / PAGE && i <= (END - 1) / PAGE))
+            continue;
+        unsigned id = ids[i];
+        if (!id)
+            s31_rf_zero_words(dst, PAGE);
+        else if (id <= RESIDENT)
+            s31_rf_copy_words(dst, lookup[id], PAGE);
+        else {
+            const int8_t *in = cold + (id - RESIDENT - 1) * 2 * PAGE;
+            if (!increment)
+                for (int k = 0; k < PAGE; k++)
+                    dst[k] = expand(in + 2 * k);
+            else {
+                uint32_t phase = (((ids - schedule + i) % HALF) * PAGE) * increment;
+#pragma GCC unroll 4
+                for (int k = 0; k < PAGE; k++, phase += increment) {
+                    const int32_t *v = cold_lut[phase >> 22];
+                    int re = in[2 * k], im = in[2 * k + 1];
+                    dst[k] = pack((re * v[0] - im * v[1] + 8192) >> 14, (re * v[1] + im * v[0] + 8192) >> 14);
+                }
+            }
+        }
+    }
+}
+
+// 1.92 -> 16 Msps. The four PBCH symbols have 549 low-rate samples.
+// Add only the centre six RBs to the already prepared CRS/SI waveform.
+void HOT render_pbch(unsigned sfn)
+{
+    int16_t *v = pbch;
+    const int8_t *x = mib_samples + sfn * 1124 + 2;
+    int phase = 0;
+    for (int j = FIRST; j < END; j++) {
+        const int16_t *c = mib_filter + phase * 12;
+        int i = 2048, q = 2048;
+#pragma GCC unroll 12
+        for (int k = 0; k < 12; k++) {
+            i += c[k] * x[2 * k];
+            q += c[k] * x[2 * k + 1];
+        }
+        i >>= 12;
+        q >>= 12;
+        if (increment) {
+            const int16_t *r = lut[(j * increment) >> 22];
+            *v++ = (i * r[0] - q * r[1] + 8192) >> 14;
+            *v++ = (i * r[1] + q * r[0] + 8192) >> 14;
+        } else {
+            *v++ = i;
+            *v++ = q;
+        }
+        phase += 3;
+        if (phase >= 25) {
+            phase -= 25;
+            x += 2;
+        }
+    }
+}
+
+void HOT overlay(playback *p)
+{
+    const int16_t *v = pbch;
+    for (int j = FIRST; j < END; j++) {
+        uint32_t base = p->a[j];
+        int i = (*v++) + (int)((base ^ 512) & 1023) - 512;
+        int q = (*v++) + (int)(((base >> 10) ^ 512) & 1023) - 512;
+#ifndef ESP_PLATFORM
+        if (i > 511 || i < -512 || q > 511 || q < -512)
+            __builtin_trap();
+#endif
+        p->a[j] = pack(i, q);
+    }
+}
+
+void stage_base(playback *p, unsigned half)
+{
+    const uint16_t *ids = schedule + (half % HALF_COUNT) * HALF;
+    fill(p->a, ids, LEAD, half % HALF_COUNT ? ids - HALF : 0, half & 1);
+}
+
+void stage_lead(playback *p, unsigned half)
+{
+    stage_base(p, half);
+    if (!(half & 1)) {
+        render_pbch((half / 2) % 1024);
+        overlay(p);
+    }
+}
+
+void stage_tail(playback *p, unsigned half)
+{
+    const uint16_t *ids = schedule + (half % HALF_COUNT) * HALF;
+    fill(p->b, ids + 500, TAIL, half % HALF_COUNT ? ids + 500 - HALF : 0, false);
+}
+
+bool verify(const playback *p, unsigned half)
+{
+    for (unsigned j = 0; j < LEAD + TAIL; j++) {
+        const uint32_t *in = j < LEAD ? p->a + j * PAGE : p->b + (j - LEAD) * PAGE;
+        unsigned pos = j < LEAD ? j : 500 + j - LEAD;
+        unsigned id = schedule[half % HALF_COUNT * HALF + pos];
+        for (unsigned i = 0; i < PAGE; i++) {
+            unsigned n = pos * PAGE + i;
+            if (!(half & 1) && n >= FIRST && n < END)
+                continue;
+            uint32_t want =
+                id <= RESIDENT ? pages[id * PAGE + i] : expand(cold + 2 * ((id - RESIDENT - 1) * PAGE + i));
+            if (increment)
+                want = rotate(want, n * increment);
+            if (in[i] != want)
+                return false;
+        }
+    }
+    return true;
+}

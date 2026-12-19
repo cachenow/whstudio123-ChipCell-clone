@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <stdio.h>
+#include "esp_cpu.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "cpu_cycles.h"
+#include "replay.h"
+#include "startup.h"
+
+static bool clock_ok(void)
+{
+    int64_t begin = esp_timer_get_time(), elapsed;
+    uint32_t start = esp_cpu_get_cycle_count();
+    do {
+        elapsed = esp_timer_get_time() - begin;
+    } while (elapsed < 5000);
+    uint32_t cycles = esp_cpu_get_cycle_count() - start;
+    unsigned mhz = cycles / elapsed;
+    printf("ChipCell clock_mhz=%u\n", mhz);
+    return mhz + 3 >= S31_CPU_MHZ && mhz <= S31_CPU_MHZ + 3;
+}
+
+static const char *run(void)
+{
+    boot_record record;
+    enum boot_path path = cal_resume(&record);
+    if (path == BOOT_STOP)
+        return "no_reference_or_reset";
+    if (!clock_ok())
+        return "clock_failed";
+    if (path == BOOT_MEASURE) {
+        puts("ChipCell phase=warmup rf=off");
+        if (!replay(false, AUTO_HALVES))
+            return "warmup_failed";
+        puts("ChipCell phase=reference rf=rx");
+        bool ok = calibrate();
+        printf("CAL_END ok=%d rf=off\n", ok);
+        fflush(stdout);
+        if (!ok)
+            return "no_reference";
+        vTaskDelay(pdMS_TO_TICKS(300));
+        esp_restart(); // Consume the result once in a fresh PHY session.
+    }
+
+    printf("ChipCell ref_khz=%d pci=%d tx_hz=%d\n", record.khz, record.pci, record.tx);
+    if (!replay(false, 64) || !set_tx_hz(record.tx) || !replay(false, PROBE_HALVES))
+        return "timing_failed";
+#ifdef CONFIG_CHIPCELL_SHIELDED_TX
+    if (path == BOOT_TX) {
+        puts("ChipCell phase=broadcast");
+        return replay(true, AUTO_HALVES) ? "tx_complete" : "tx_failed";
+    }
+#endif
+    return "dry_complete";
+}
+
+static void radio_task(void *unused)
+{
+    const char *state = run();
+    printf("ChipCell state=%s rf=off\n", state);
+    fflush(stdout);
+    vTaskDelete(NULL);
+}
+
+void app_main(void)
+{
+    if (xTaskCreatePinnedToCore(radio_task, "chipcell", 8192, NULL, 8, NULL, 1) != pdPASS)
+        puts("ChipCell state=no_task_memory rf=off");
+}

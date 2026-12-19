@@ -1,0 +1,481 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// TDD, normal CP. One bounded ADC capture contains PBCH, SSS and PSS.
+// Workspace belongs to the receive task only, outside the playback loop.
+#include "cal.h"
+#include "fft128.h"
+#include <math.h>
+#include <string.h>
+#include <stdlib.h>
+
+#define TAU 6.28318530718f
+enum { RATE = 1920000, NT = 72, N = (RX_WORDS - NT) * 3 / 25, PSS = 2204 };
+typedef struct {
+    iq samples[N], time[128], bins[128], pss[62], grid[4][72], h[2][72];
+    iq taps[3][NT];
+    float llr[480], soft[120], metrics[2][64];
+    uint64_t trace[40];
+} workspace;
+#ifdef ESP_PLATFORM
+#include "rf_profile.h"
+// CPU owns A throughout the search. ADC writes B, both banks idle for DSP.
+_Static_assert(sizeof(workspace) <= 131072, "calibration workspace");
+#define W (*(workspace *)RF_BANK_A)
+#else
+static workspace W;
+#endif
+
+static iq plus(iq a, iq b)
+{
+    return (iq){a.r + b.r, a.i + b.i};
+}
+static iq conjq(iq a)
+{
+    return (iq){a.r, -a.i};
+}
+static iq prod(iq a, iq b)
+{
+    return (iq){a.r * b.r - a.i * b.i, a.r * b.i + a.i * b.r};
+}
+static iq unit(float a)
+{
+    return (iq){cosf(a), sinf(a)};
+}
+static float power(iq a)
+{
+    return a.r * a.r + a.i * a.i;
+}
+static float angle(iq a)
+{
+    return atan2f(a.i, a.r);
+}
+static iq zc(int id, int k)
+{
+    const int u[] = {25, 29, 34};
+    int n = k + (k >= 31);
+    return unit(-TAU * ((u[id] * n * (n + 1) / 2) % 63) / 63);
+}
+
+// Tables regenerated only when changing RX mode (bank A is reused by PLAY).
+typedef struct {
+    iq ref[3][3][128];
+    int8_t sss[3][168][62];
+} patterns;
+#ifdef ESP_PLATFORM
+#define T (*(patterns *)(RF_BANK_A + 65536))
+_Static_assert(sizeof(workspace) <= 65536 && sizeof(patterns) <= 65536, "A layout");
+#else
+static patterns T;
+#endif
+
+void cal_init(void)
+{
+    fft128_init();
+    int s[31] = {0, 0, 0, 0, 1}, c[31] = {0, 0, 0, 0, 1}, z[31] = {0, 0, 0, 0, 1};
+    for (int i = 0; i < 26; i++) {
+        s[i + 5] = s[i] ^ s[i + 2];
+        c[i + 5] = c[i] ^ c[i + 3];
+        z[i + 5] = z[i] ^ z[i + 1] ^ z[i + 2] ^ z[i + 4];
+    }
+    for (int id = 0; id < 3; id++) {
+        for (int n = 0; n < 168; n++) {
+            int q = n / 30;
+            q = (n + q * (q + 1) / 2) / 30;
+            int m = n + q * (q + 1) / 2, a = m % 31, b = (a + m / 31 + 1) % 31;
+            for (int j = 0; j < 31; j++) {
+                T.sss[id][n][2 * j] = 1 - 2 * (s[(j + a) % 31] ^ c[(j + id) % 31]);
+                T.sss[id][n][2 * j + 1] =
+                    1 - 2 * (s[(j + b) % 31] ^ c[(j + id + 3) % 31] ^ z[(j + a % 8) % 31]);
+            }
+        }
+        memset(W.time, 0, sizeof W.time);
+        for (int j = 0; j < 62; j++)
+            W.time[(j - 31 + (j >= 31)) & 127] = conjq(zc(id, j));
+        fft128(W.time, W.bins);
+        for (int f = -1; f <= 1; f++)
+            for (int j = 0; j < 128; j++)
+                T.ref[id][1 + f][j] = prod(W.bins[j], unit(-TAU * f * j / 128));
+    }
+}
+
+// Mix and resample in one 25:3 polyphase pass. RF input is I-low,Q-high,
+// conjugated exactly once as in the existing S31 receiver.
+static void extract(const uint32_t *raw, int offset)
+{
+    for (int p = 0; p < 3; p++)
+        for (int j = 0; j < NT; j++) {
+            float d = j - 36 - p / 3.f;
+            float g = (.54f - .46f * cosf(TAU * j / (NT - 1))) *
+                      (d == 0 ? .115f : sinf(TAU * .0575f * d) / (.5f * TAU * d));
+            iq v = unit(-TAU * offset * d / 16000000);
+            W.taps[p][j] = (iq){g * v.r, g * v.i};
+        }
+    iq step = unit(-TAU * offset / RATE), rot = {1, 0}, dc = {0};
+    for (int j = 0; j < RX_WORDS; j++) {
+        dc.r += (int)((raw[j] ^ 512) & 1023) - 512;
+        dc.i += 512 - (int)(((raw[j] >> 10) ^ 512) & 1023);
+    }
+    dc.r /= RX_WORDS;
+    dc.i /= RX_WORDS;
+    for (int j = 0; j < N; j++) {
+        const uint32_t *p = raw + j * 25 / 3;
+        const iq *tap = W.taps[j % 3];
+        iq sum = {0};
+        for (int k = 0; k < NT; k++) {
+            uint32_t v = p[k];
+            iq x = {(int)((v ^ 512) & 1023) - 512 - dc.r, 512 - (int)(((v >> 10) ^ 512) & 1023) - dc.i};
+            sum = plus(sum, prod(x, tap[k]));
+        }
+        W.samples[j] = prod(sum, rot);
+        rot = prod(rot, step);
+    }
+}
+
+static iq dot(int t, const iq *ref, int count)
+{
+    iq sum = {0};
+    for (int k = 0; k < count; k++)
+        sum = plus(sum, prod(W.samples[t + k], ref[k]));
+    return sum;
+}
+
+static int sync_peak(reading *r)
+{
+    float energy = 0;
+    int id = -1, coarse = 0;
+    // Only search PSS positions for which the preceding PBCH also fits.
+    for (int t = 1245; t <= N - 128; t++) {
+        if (t == 1245)
+            for (int i = 0; i < 128; i++)
+                energy += power(W.samples[t + i]);
+        else
+            energy += power(W.samples[t + 127]) - power(W.samples[t - 1]);
+        if (energy < 1)
+            continue;
+        for (int a = 0; a < 3; a++)
+            for (int f = 0; f < 3; f++) {
+                float metric = power(dot(t, T.ref[a][f], 128)) / (128 * 62 * energy);
+                if (metric > r->pss) {
+                    r->pss = metric;
+                    r->peak = t;
+                    id = a;
+                    coarse = f;
+                }
+            }
+    }
+    if (id < 0 || r->pss < .105f)
+        return -1;
+    const iq *p = T.ref[id][coarse];
+    iq a = dot(r->peak, p, 64), b = dot(r->peak + 64, p + 64, 64);
+    r->hz = (coarse - 1) * 15000 + angle(prod(b, conjq(a))) * 30000 / TAU;
+    // CP phase is modulo 15 kHz. Resolve its ambiguity with the PSS estimate.
+    iq cp = {0};
+    for (int j = 7; j <= 16; j++) {
+        int t = r->peak - PSS + 137 * j + 1 + j / 7;
+        for (int i = 1; i < 9; i++)
+            cp = plus(cp, prod(W.samples[t + i + 128], conjq(W.samples[t + i])));
+    }
+    float rem = angle(cp) * 15000 / TAU;
+    r->hz = rem + 15000 * roundf((r->hz - rem) / 15000);
+    return id;
+}
+
+static void symbol(int start, int l, float hz, iq *dest)
+{
+    // FFT window two samples inside CP. Absolute phase is shared by all symbols.
+    int t = start + l * 137 + 10 + l / 7 - 2;
+    iq rot = unit(-TAU * hz * t / RATE), step = unit(-TAU * hz / RATE);
+    for (int i = 0; i < 128; i++) {
+        W.time[i] = prod(W.samples[t + i], rot);
+        rot = prod(rot, step);
+    }
+    fft128(W.time, W.bins);
+    for (int i = 0; i < 72; i++)
+        dest[i] = W.bins[(i - 36 + (i >= 36)) & 127];
+}
+
+static bool secondary(int id, reading *r)
+{
+    int start = r->peak - PSS;
+    symbol(start, 16, r->hz, W.grid[0]);
+    symbol(start, 13, r->hz, W.grid[1]);
+    float a = 0, b = 0;
+    for (int j = 0; j < 62; j++) {
+        iq h = prod(W.grid[0][j + 5], conjq(zc(id, j)));
+        iq s = W.grid[1][j + 5];
+        a += power(h);
+        b += power(s);
+        W.pss[j] = prod(s, conjq(h));
+    }
+    if (a * b <= 0)
+        return false;
+    // Only subframe zero contains PBCH. SSS from sf5 has reversed sequences.
+    for (int n = 0; n < 168; n++) {
+        iq sum = {0};
+        for (int j = 0; j < 62; j++) {
+            int sign = T.sss[id][n][j];
+            sum.r += sign * W.pss[j].r;
+            sum.i += sign * W.pss[j].i;
+        }
+        float score = power(sum) / (a * b);
+        if (score > r->sss) {
+            r->sss = score;
+            r->pci = 3 * n + id;
+        }
+    }
+    if (r->sss < .12f)
+        return false;
+    iq phase = {0};
+    for (int j = 0; j < 62; j++) {
+        int sign = T.sss[id][r->pci / 3][j];
+        phase.r += sign * W.pss[j].r;
+        phase.i += sign * W.pss[j].i;
+    }
+    r->hz -= angle(phase) * RATE / (412 * TAU);
+    return true;
+}
+
+typedef struct {
+    uint32_t x, y;
+} gold;
+static unsigned chip(gold *g)
+{
+    unsigned x = g->x, y = g->y;
+    g->x = (x >> 1) | (((x ^ (x >> 3)) & 1) << 30);
+    g->y = (y >> 1) | (((y ^ (y >> 1) ^ (y >> 2) ^ (y >> 3)) & 1) << 30);
+    return (x ^ y) & 1;
+}
+static gold sequence(unsigned seed, int skip)
+{
+    gold g = {1, seed};
+    for (int i = 0; i < 1600 + skip; i++)
+        chip(&g);
+    return g;
+}
+
+// Estimate port 0/1 from their interleaved CRS in slot 1, symbols 0 and 4.
+// De-rotate the CP window offset before interpolation, then restore it.
+static void pilots(const iq *grid, int pci, int l, int port, iq *h)
+{
+    int v = (pci + (port ^ (l == 4)) * 3) % 6;
+    gold g = sequence(1024 * (15 + l) * (2 * pci + 1) + 2 * pci + 1, 208);
+    for (int i = v; i < 72; i += 6) {
+        float re = chip(&g) ? -1 : 1, im = chip(&g) ? 1 : -1;
+        h[i] = prod(prod(grid[i], (iq){re, im}), unit(TAU * 2 * (i - 36 + (i >= 36)) / 128));
+    }
+    iq prev = h[v];
+    for (int i = v; i < 72; i += 6) {
+        iq center = h[i], next = i + 6 < 72 ? h[i + 6] : center;
+        h[i] = (iq){.25f * (prev.r + next.r + 2 * center.r), .25f * (prev.i + next.i + 2 * center.i)};
+        prev = center;
+    }
+    for (int i = 0; i < 72; i++) {
+        int j = i < v ? v : v + 6 * ((i - v) / 6);
+        int k = j + 6 < 72 ? j + 6 : j;
+        float f = i < j ? 0 : (i - j) / 6.f;
+        h[i] = (iq){h[j].r + f * (h[k].r - h[j].r), h[j].i + f * (h[k].i - h[j].i)};
+    }
+    for (int i = 0; i < 72; i++)
+        h[i] = prod(h[i], unit(-TAU * 2 * (i - 36 + (i >= 36)) / 128));
+}
+
+static void refine(reading *r)
+{
+    int start = r->peak - PSS;
+    symbol(start, 7, r->hz, W.grid[0]);
+    symbol(start, 11, r->hz, W.grid[1]);
+    pilots(W.grid[0], r->pci, 0, 0, W.h[0]);
+    pilots(W.grid[1], r->pci, 4, 0, W.h[1]);
+    iq sum = {0};
+    float a = 0, b = 0;
+    for (int j = 0; j < 72; j++) {
+        sum = plus(sum, prod(W.h[1][j], conjq(W.h[0][j])));
+        a += power(W.h[0][j]);
+        b += power(W.h[1][j]);
+    }
+    r->crs = power(sum) / (a * b + 1e-15f);
+    float delta = angle(sum) * (RATE / (548 * TAU));
+    if (r->crs > .5f && fabsf(delta) < 400)
+        r->hz += delta;
+}
+
+// Tail-biting K=7 Viterbi. Warm the metrics for two trellis turns, trace the
+// final turn and require closure. Each butterfly uses complementary signs.
+static bool viterbi(int ports, int frame, reading *r)
+{
+    static const int rb[] = {6, 15, 25, 50, 75, 100};
+    memset(W.metrics, 0, sizeof W.metrics);
+    for (int t = 0; t < 120; t++) {
+        float *a = W.metrics[t & 1], *b = W.metrics[1 - (t & 1)];
+        float *in = W.soft + 3 * (t % 40);
+        uint64_t mask = 0;
+        for (unsigned j = 0; j < 64; j++) {
+            float m = (__builtin_parity(j & 0x6d) ? -in[0] : in[0]) +
+                      (__builtin_parity(j & 0x4f) ? -in[1] : in[1]) +
+                      (__builtin_parity(j & 0x57) ? -in[2] : in[2]);
+            float l = a[j >> 1] + m, h = a[(j >> 1) + 32] - m;
+            b[j] = l > h ? l : h;
+            if (h > l)
+                mask |= UINT64_C(1) << j;
+        }
+        W.trace[t % 40] = mask;
+    }
+    int state = 0;
+    for (int j = 1; j < 64; j++)
+        if (W.metrics[0][j] > W.metrics[0][state])
+            state = j;
+    int last = state;
+    unsigned char bits[40];
+    for (int j = 39; j >= 0; j--) {
+        bits[j] = state & 1;
+        state = (state >> 1) | (((W.trace[j] >> state) & 1) << 5);
+    }
+    if (state != last)
+        return false;
+    uint16_t crc = 0;
+    for (int j = 0; j < 40; j++) {
+        unsigned bit = bits[j] ^ (j >= 24 && ports == 2);
+        int top = (crc >> 15) ^ bit;
+        crc = (crc << 1) ^ (top ? 0x1021 : 0);
+    }
+    int bw = 4 * bits[0] + 2 * bits[1] + bits[2];
+    if (crc || bw >= 6)
+        return false;
+    int sfn = 0;
+    for (int i = 6; i < 14; i++)
+        sfn = 2 * sfn + bits[i];
+    r->rb = rb[bw];
+    r->sfn = 4 * sfn + frame;
+    r->ports = ports;
+    return true;
+}
+
+static bool decode_mib(reading *r, int ports)
+{
+    int n = 0;
+    for (int l = 0; l < 4; l++) {
+        int a = 0;
+        bool odd = false;
+        for (int j = 0; j < 72; j++) {
+            if (l < 2 && j % 3 == r->pci % 3)
+                continue;
+            if (!odd) {
+                a = j;
+                odd = true;
+                continue;
+            }
+            odd = false;
+            iq x = W.grid[l][a], y = W.grid[l][j];
+            iq u = prod(x, conjq(W.h[0][a])), v = prod(y, conjq(W.h[0][j]));
+            if (ports == 2) {
+                u = plus(u, prod(conjq(y), W.h[1][j]));
+                iq d = prod(conjq(x), W.h[1][a]);
+                v.r -= d.r;
+                v.i -= d.i;
+            }
+            W.llr[n++] = u.r;
+            W.llr[n++] = u.i;
+            W.llr[n++] = v.r;
+            W.llr[n++] = v.i;
+        }
+    }
+    static const int perm[32] = {1, 17, 9, 25, 5, 21, 13, 29, 3, 19, 11, 27, 7, 23, 15, 31,
+                                 0, 16, 8, 24, 4, 20, 12, 28, 2, 18, 10, 26, 6, 22, 14, 30};
+    gold g = sequence(r->pci, 0);
+    for (int frame = 0; frame < 4; frame++) {
+        memset(W.soft, 0, sizeof W.soft);
+        int k = 0;
+        for (int rep = 0; rep < 4; rep++)
+            for (int stream = 0; stream < 3; stream++)
+                for (int col = 0; col < 32; col++)
+                    for (int row = 0; row < 2; row++) {
+                        int pos = 32 * row + perm[col] - 24;
+                        if (pos < 0)
+                            continue;
+                        W.soft[3 * pos + stream] += chip(&g) ? -W.llr[k] : W.llr[k];
+                        k++;
+                    }
+        if (viterbi(ports, frame, r))
+            return true;
+    }
+    return false;
+}
+
+bool cal_search(const uint32_t *raw, int offset_hz, reading *r)
+{
+    *r = (reading){.pci = -1, .sfn = -1};
+    extract(raw, offset_hz);
+    int id = sync_peak(r);
+    if (id < 0 || !secondary(id, r))
+        return false;
+    refine(r);
+    // Weak cells may have noisy CP phase and a 4.66 kHz SSS/PSS
+    // ambiguity. Resolve it with the channel-coded broadcast, never by
+    // reporting an unverified correlation peak.
+    float base = r->hz;
+    const float offsets[] = {0, -320, 320, -RATE / 412.f, RATE / 412.f};
+    for (int pass = 0; pass < 5; pass++) {
+        r->hz = base + offsets[pass];
+        if (fabsf(r->hz) > 20000)
+            continue;
+        for (int l = 0; l < 4; l++)
+            symbol(r->peak - PSS, 7 + l, r->hz, W.grid[l]);
+        for (int p = 0; p < 2; p++)
+            pilots(W.grid[0], r->pci, 0, p, W.h[p]);
+        if (decode_mib(r, 1) || decode_mib(r, 2))
+            return true;
+    }
+    r->hz = base;
+    return false;
+}
+
+// Relative timing drift against decoded network frame boundaries. CPU cycle
+// clock and RF sampling clock must share their reference; this is a diagnostic
+// and must not be used as a second frequency correction.
+bool cal_estimate(const observation *s, int carrier_khz, int cpu_mhz, estimate *out)
+{
+    *out = (estimate){0};
+    if (carrier_khz <= 0 || (cpu_mhz != 320 && cpu_mhz != 400))
+        return false;
+    float v[CAL_REQUIRED];
+    double x[CAL_REQUIRED], y[CAL_REQUIRED], xx = 0, xy = 0;
+    for (int i = 0; i < CAL_REQUIRED; i++) {
+        const reading *a = &s[i].hit;
+        if (a->pci != s[0].hit.pci || a->ports != s[0].hit.ports || a->rb != s[0].hit.rb || a->sfn < 0 ||
+            a->sfn >= 1024 || !isfinite(a->hz) || fabsf(a->hz) > 20000)
+            return false;
+        for (int j = 0; j < i; j++)
+            if (s[j].hit.sfn == a->sfn)
+                return false;
+        if (i && s[i].ticks <= s[i - 1].ticks)
+            return false;
+        double us = (s[i].ticks - s[0].ticks) / (double)cpu_mhz + (a->peak - s[0].hit.peak) / 1.92;
+        if ((i && us < 5000) || us > 30000000)
+            return false;
+        int frames = (int)round(us / 10000);
+        if (frames > 3000 || ((s[0].hit.sfn + frames) & 1023) != a->sfn)
+            return false;
+        x[i] = frames * .01;
+        y[i] = us - frames * 10000.;
+        if (fabs(y[i]) > 15 + 30 * x[i])
+            return false;
+        xx += x[i] * x[i];
+        xy += x[i] * y[i];
+        int j = i;
+        while (j && v[j - 1] > a->hz) {
+            v[j] = v[j - 1];
+            j--;
+        }
+        v[j] = a->hz;
+    }
+    out->span = v[CAL_REQUIRED - 1] - v[0];
+    out->hz = (v[CAL_REQUIRED / 2 - 1] + v[CAL_REQUIRED / 2]) * .5f;
+    out->ppm = out->hz * 1000 / carrier_khz;
+    out->tx = (int)roundf(out->ppm * 2500 / 200) * 200;
+    out->sfo_ppm = xx > 0 ? xy / xx : 0;
+    out->sfo_valid = x[CAL_REQUIRED - 1] >= .5 && fabsf(out->sfo_ppm) <= 25;
+    for (int i = 1; i < CAL_REQUIRED; i++)
+        if (fabs(y[i] - out->sfo_ppm * x[i]) > 2)
+            out->sfo_valid = false;
+    return out->span <= 500 && out->span * 1000 / carrier_khz <= .2f && fabsf(out->ppm) <= 8 &&
+           abs(out->tx) <= 20000;
+}

@@ -1,0 +1,3 @@
+* text=auto eol=lf
+main/waveform/* linguist-generated=true
+main/waveform/dl.h -diff

@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// RX-only short capture. Register sequence adapted from the S31 RF engine
+// and ESPARGOS/esp-sdr burst receiver e74f2a470972ec163c247f1fe88d32e08579242a.
+// Never initialize the TX profile here (it starts a calibration tone).
+#include "sdkconfig.h"
+#include "startup.h"
+#ifdef CONFIG_CHIPCELL_SHIELDED_TX
+#define SHIELDED_TX 1
+#else
+#define SHIELDED_TX 0
+#endif
+#include <stdio.h>
+#include <math.h>
+#include "esp_cpu.h"
+#include "esp_attr.h"
+#include "esp_system.h"
+#include "esp_ipc_isr.h"
+#include "esp_phy_cert_test.h"
+#include "esp_rom_sys.h"
+#include "esp_timer.h"
+#include "nvs_flash.h"
+#include "soc/soc.h"
+#include "soc/hp_system_reg.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "rf_profile.h"
+#include "cpu_cycles.h"
+#include "rx_pll_cal.h"
+
+#define BANK HP_SYSTEM_TCM_DATA_DUMP_CTRL_REG
+#define CTRL 0x20109004
+#define MODE 0x20109008
+enum { CAPACITY = 26624, SETTLE = 256, MAX_TRIES = 144 };
+_Static_assert(RX_WORDS + SETTLE + 2048 < CAPACITY, "ADC stop margin");
+_Static_assert(RF_BANK_B + 4 * (CAPACITY + 4) < 0x2f07af00u, "ROM guard");
+
+extern void phy_set_freq(unsigned, int), phy_chip_set_chan(unsigned, unsigned);
+extern void phy_pbus_workmode(void), phy_pbus_xpd_tx_off(void), phy_pbus_xpd_rx_on(int);
+extern void phy_force_txon(unsigned), phy_set_rxclk_en(int), phy_set_txclk_en(int);
+extern void force_rx_gain(unsigned, unsigned, unsigned), phy_loopback_mode_en(unsigned);
+extern void phy_bb_bss_cbw40_dig(unsigned), phy_bb_cbw_chan_cfg(unsigned), phy_wifi_fbw_sel(unsigned);
+
+static bool tune(unsigned mhz)
+{
+    phy_force_txon(0);
+    phy_pbus_xpd_tx_off();
+    phy_set_txclk_en(0);
+    phy_chip_set_chan(2412, 0);
+    phy_set_freq(mhz, 0);
+    bool locked = rx_pll_recover(mhz);
+    phy_loopback_mode_en(0);
+    phy_bb_bss_cbw40_dig(0);
+    phy_bb_cbw_chan_cfg(0);
+    phy_wifi_fbw_sel(0);
+    phy_pbus_workmode();
+    phy_pbus_xpd_tx_off();
+    phy_pbus_xpd_rx_on(1);
+    phy_force_txon(0);
+    phy_set_rxclk_en(1);
+    phy_set_txclk_en(0);
+    REG_CLR_BIT(0x2010041c, BIT(18));
+    REG_CLR_BIT(0x20100420, BIT(18));
+    REG_CLR_BIT(0x201008cc, 0x00780000);
+    REG_WRITE(0x201070b8, (REG_READ(0x201070b8) & ~7u) | 1u);
+    REG_SET_BIT(0x20100800, BIT(2));
+    REG_SET_BIT(HP_SYSTEM_TCM_RAM_PWR_CTRL0_REG, BIT(0));
+    REG_SET_BIT(0x20109c04, BIT(31));
+    REG_CLR_BIT(0x20109c04, BIT(21));
+    REG_SET_BIT(0x20109c08, BIT(31));
+    REG_SET_BIT(0x20109c14, 0xe400);
+    REG_WRITE(0x20109c0c, (REG_READ(0x20109c0c) & ~0xff00f000u) | 0x44004000);
+    REG_SET_BIT(0x20109c10, BIT(31));
+    REG_CLR_BIT(0x20109c10, BIT(31));
+    REG_WRITE(0x20109018,
+              (REG_READ(0x20109018) & ~0xffffffu) | 24 | (25 << 6) | (26 << 12) | (27 << 18) | BIT(24));
+    force_rx_gain(1, 71, 0);
+    vTaskDelay(pdMS_TO_TICKS(30));
+    return locked && !rx_pll_status();
+}
+
+static unsigned last_count, last_cycles, misses;
+static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+static bool IRAM_ATTR snapshot(uint32_t *trigger)
+{
+    if (esp_ipc_isr_stall_other_cpu_safe() != ESP_OK)
+        return false;
+    taskENTER_CRITICAL(&mux);
+    REG_WRITE(BANK, 0xff000000u);
+    __asm__ volatile("fence" ::: "memory");
+    REG_WRITE(MODE, (REG_READ(MODE) & ~0x01fe0000u) | (1u << 21) | (3u << 17));
+    unsigned ctrl = (REG_READ(CTRL) & ~0x803fffffu) | CAPACITY | BIT(17);
+    REG_WRITE(CTRL, ctrl | BIT(18));
+    REG_WRITE(CTRL, ctrl);
+    unsigned start = esp_cpu_get_cycle_count();
+    REG_WRITE(CTRL, ctrl | BIT(31));
+    REG_SET_BIT(CTRL, BIT(19));
+    REG_CLR_BIT(CTRL, BIT(19));
+    unsigned count;
+    do {
+        count = REG_READ(MODE) & 0x1ffffu;
+    } while (count < RX_WORDS + SETTLE && esp_cpu_get_cycle_count() - start < S31_CPU_US(1570));
+    REG_WRITE(CTRL, ctrl);
+    unsigned cycles = esp_cpu_get_cycle_count() - start;
+    REG_WRITE(BANK, 0);
+    __asm__ volatile("fence" ::: "memory");
+    taskEXIT_CRITICAL(&mux);
+    esp_ipc_isr_release_other_cpu();
+    *trigger = start;
+    last_count = count;
+    last_cycles = cycles;
+    return count >= RX_WORDS + SETTLE && count < CAPACITY && cycles > S31_CPU_US(1430) &&
+           cycles < S31_CPU_US(1490);
+}
+
+static bool survey(int khz, boot_record *out)
+{
+    int lo = (khz + 500) / 1000;
+    if (!tune(lo)) {
+        printf("CAL pll_fail=%d\n", lo);
+        return false;
+    }
+    volatile uint32_t *buf = (void *)RF_BANK_B;
+    const uint32_t sentinel = 0xa55aa55a;
+    observation samples[CAL_REQUIRED] = {0};
+    int n = 0, good = 0;
+    cal_groups groups = {0};
+    estimate result = {0};
+    bool stable = false;
+    float best = 0, sss = 0;
+    int pci = -1;
+    misses = last_count = last_cycles = 0;
+    bool tracked = false;
+    uint32_t epoch = 0;
+    uint32_t prev = esp_cpu_get_cycle_count();
+    uint64_t ticks = 0;
+    unsigned peak = 0;
+    int64_t end = esp_timer_get_time() + 20000000;
+    for (int j = 0; j < MAX_TRIES && esp_timer_get_time() < end; j++) {
+        vTaskDelay(1);
+        for (int i = 0; i < CAPACITY + 4; i++)
+            buf[i] = sentinel;
+        if (tracked) {
+            // Put the next sf0 PSS near sample 1920. Preserve an absolute
+            // 10 ms epoch across CPU counter wrap, without timing the decoder.
+            unsigned now = esp_cpu_get_cycle_count();
+            while ((int32_t)(epoch - now) < (int)S31_CPU_US(50))
+                epoch += S31_CPU_US(10000);
+            while ((int32_t)(esp_cpu_get_cycle_count() - epoch) < 0) {
+            }
+        } else {
+            // Vary capture phase when there is no verified frame reference.
+            esp_rom_delay_us((j * 617u) % 1000);
+        }
+        uint32_t start;
+        if (!snapshot(&start)) {
+            misses++;
+            continue;
+        }
+        ticks += (uint32_t)(start - prev);
+        prev = start;
+        for (int i = 0; i < 4; i++)
+            if (buf[CAPACITY + i] != sentinel)
+                return false;
+        for (int i = SETTLE; i < SETTLE + RX_WORDS; i++)
+            if (buf[i] == sentinel)
+                return false;
+        good++;
+        reading hit;
+        unsigned begin = esp_cpu_get_cycle_count();
+        bool ok = cal_search((const uint32_t *)buf + SETTLE, (khz - lo * 1000) * 1000, &hit);
+        unsigned cycles = esp_cpu_get_cycle_count() - begin;
+        if (cycles > peak)
+            peak = cycles;
+        if (hit.pss > best)
+            best = hit.pss;
+        if (hit.sss > sss) {
+            sss = hit.sss;
+            pci = hit.pci;
+        }
+        if (!ok)
+            continue;
+        printf("CAL_MIB khz=%d pci=%d rb=%d ports=%d sfn=%d cfo=%.1f pss=%.2f sss=%.2f crs=%.2f\n", khz,
+               hit.pci, hit.rb, hit.ports, hit.sfn, hit.hz, hit.pss, hit.sss, hit.crs);
+        if (n && (hit.pci != samples[0].hit.pci || hit.rb != samples[0].hit.rb ||
+                  hit.ports != samples[0].hit.ports))
+            continue;
+        bool duplicate = false;
+        for (int i = 0; i < n; i++)
+            duplicate |= hit.sfn == samples[i].hit.sfn;
+        if (duplicate)
+            continue;
+        tracked = true;
+        epoch = start + (int32_t)lroundf((hit.peak - 1920) * (S31_CPU_MHZ / 1.92f));
+        samples[n++] = (observation){ticks, hit};
+        if (n == CAL_REQUIRED) {
+            if (cal_estimate(samples, khz, S31_CPU_MHZ, &result)) {
+                printf("CAL_GROUP khz=%d pci=%d hz=%.1f span=%.1f timing_ppm=%.3f timing_valid=%d\n", khz,
+                       hit.pci, result.hz, result.span, result.sfo_ppm, result.sfo_valid);
+                stable = cal_group(&groups, &hit, &result, khz, out);
+                if (stable)
+                    break;
+                n = 0;
+                vTaskDelay(pdMS_TO_TICKS(250));
+                continue;
+            }
+            for (int i = 1; i < n; i++)
+                samples[i - 1] = samples[i];
+            n--;
+        }
+    }
+    printf("CAL_DIAG misses=%u words=%u us=%u peak=%.3f sss=%.3f pci=%d\n", misses, last_count,
+           last_cycles / S31_CPU_MHZ, best, sss, pci);
+    printf("CAL_RX khz=%d captures=%d accepted=%d max_dsp_us=%u\n", khz, good, n, peak / S31_CPU_MHZ);
+    return stable;
+}
+
+// One-shot software restart separates the RX-only PHY session from the
+// original TX initialization. Nothing persisted to NVS or the factory image.
+static RTC_NOINIT_ATTR boot_record pending;
+enum boot_path cal_resume(boot_record *out)
+{
+    esp_reset_reason_t reason = esp_reset_reason();
+    *out = pending;
+    pending.magic = 0;
+    bool cold = reason == ESP_RST_POWERON || reason == ESP_RST_EXT || reason == ESP_RST_USB;
+    enum boot_path path = boot_take(out, cold, reason == ESP_RST_SW, SHIELDED_TX);
+    printf("BOOT reset=%d path=%d auto_lab=%d\n", reason, path, SHIELDED_TX);
+    return path;
+}
+
+bool calibrate(void)
+{
+    pending.magic = 0;
+    if (REG_READ(BANK)) {
+        puts("CAL bank busy");
+        return false;
+    }
+    esp_err_t err = nvs_flash_init();
+    if (err != ESP_OK) {
+        printf("CAL nvs=%s\n", esp_err_to_name(err));
+        return false;
+    }
+    esp_wifi_power_domain_on();
+    esp_phy_rftest_config(1);
+    esp_phy_rftest_init();
+    esp_phy_test_start_stop(0);
+    cal_init();
+    boot_record record = {0};
+    bool ok = survey(2330000, &record) || survey(2624600, &record);
+    chipcell_rf_off();
+    if (!ok)
+        return false;
+    printf("CAL_RESULT khz=%d pci=%d hz=%.1f span=%.1f tx_hz=%d provisional=1\n", record.khz, record.pci,
+           record.hz10 / 10., record.spread10 / 10., record.tx);
+    record.check = boot_check(&record);
+    pending = record;
+    pending.magic = BOOT_MAGIC;
+    return true;
+}
