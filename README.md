@@ -38,7 +38,7 @@ idf.py --preview -p /dev/ttyACM0 flash monitor
 ```
 
 1. Connect Ethernet to a DHCP router. Look for `ETH link=up` and `ETH ipv4=...` on the serial console. The radio can run without a lease.
-2. Allow 60 seconds for a timed memory rehearsal. Supply an isolated normal-CP LTE TDD reference at 2330.0 or 2624.6 MHz. The receiver needs a decodable MIB. Each frequency gets up to 144 capture attempts with a 20-second search budget.
+2. Allow 60 seconds for a timed memory rehearsal. Supply an isolated normal-CP LTE TDD reference at 2330.0 or 2624.6 MHz. The receiver needs a decodable MIB. Each frequency gets a 20-second search budget with at most 512 capture attempts. The receiver scans a 10 ms frame in 625 µs steps. A strong sync peak predicts capture timing. Calibration requires three disjoint groups of six CRC-verified frames from the same cell with consistent frame numbers and frequency estimates.
 3. On a stable result, the board restarts once, applies the correction and rehearses again. Expect `ChipCell state=dry_complete rf=off`. With no suitable reference it stops at `no_reference`. A timing failure stops playback. Read the last `PLAY` line for the failing stage.
 4. For the optional broadcast, use only an authorized, RF-isolated lab setup. Select **ChipCell → Enable a single timed broadcast** in `idf.py --preview menuconfig`, then build and flash. This setting persists. Power-up or hardware reset can trigger a calibration tone and one transmission (60–3,600 s; default 600 s) after the checks pass. Disconnect power before opening the enclosure. The board cannot detect shielding.
 

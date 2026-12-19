@@ -30,7 +30,7 @@
 #define BANK HP_SYSTEM_TCM_DATA_DUMP_CTRL_REG
 #define CTRL 0x20109004
 #define MODE 0x20109008
-enum { CAPACITY = 26624, SETTLE = 256, MAX_TRIES = 144 };
+enum { CAPACITY = 26624, SETTLE = 256, MAX_TRIES = 512 };
 _Static_assert(RX_WORDS + SETTLE + 2048 < CAPACITY, "ADC stop margin");
 _Static_assert(RF_BANK_B + 4 * (CAPACITY + 4) < 0x2f07af00u, "ROM guard");
 
@@ -130,27 +130,32 @@ static bool survey(int khz, boot_record *out)
     int pci = -1;
     misses = last_count = last_cycles = 0;
     bool tracked = false;
+    int probes = 0, root = -1, hints = 0;
     int locked_pci = -1, failures = 0, searches = 0;
     uint32_t epoch = 0;
-    uint32_t prev = esp_cpu_get_cycle_count();
+    uint32_t prev = esp_cpu_get_cycle_count(), scan = prev;
+    int tracking = 0, decoded = 0, pss = 0, pbch = 0, rejected = 0;
     uint64_t ticks = 0;
     unsigned peak = 0;
-    int64_t end = esp_timer_get_time() + 20000000;
+    int64_t started = esp_timer_get_time(), end = started + 20000000;
     for (int j = 0; j < MAX_TRIES && esp_timer_get_time() < end; j++) {
         vTaskDelay(1);
         for (int i = 0; i < CAPACITY + 4; i++)
             buf[i] = sentinel;
-        if (tracked) {
-            // Put the next sf0 PSS near sample 1920. Preserve an absolute
-            // 10 ms epoch across CPU counter wrap, without timing the decoder.
-            unsigned now = esp_cpu_get_cycle_count();
-            while ((int32_t)(epoch - now) < (int)S31_CPU_US(50))
-                epoch += S31_CPU_US(10000);
-            while ((int32_t)(esp_cpu_get_cycle_count() - epoch) < 0) {
-            }
-        } else {
-            // Vary capture phase when there is no verified frame reference.
-            esp_rom_delay_us((j * 617u) % 1000);
+        // PBCH + SSS + PSS fit for ~718 us of each 10 ms frame.
+        // Sweep 16 overlapping phases independent of DSP duration. Once
+        // locked, keep the predicted frame epoch across cycle counter wrap.
+        if (!tracked && !probes)
+            scan += S31_CPU_US(625);
+        uint32_t target = tracked || probes ? epoch : scan;
+        unsigned now = esp_cpu_get_cycle_count();
+        while ((int32_t)(target - now) < (int)S31_CPU_US(50))
+            target += S31_CPU_US(10000);
+        if (tracked || probes)
+            epoch = target;
+        else
+            scan = target;
+        while ((int32_t)(esp_cpu_get_cycle_count() - target) < 0) {
         }
         uint32_t start;
         if (!snapshot(&start)) {
@@ -168,8 +173,8 @@ static bool survey(int khz, boot_record *out)
         good++;
         reading hit;
         unsigned begin = esp_cpu_get_cycle_count();
-        bool ok = cal_track((const uint32_t *)buf + SETTLE, (khz - lo * 1000) * 1000,
-                            tracked ? locked_pci : -1, &hit);
+        bool ok = cal_probe((const uint32_t *)buf + SETTLE, (khz - lo * 1000) * 1000,
+                            tracked ? locked_pci : -1, (tracked || probes) ? root : -1, &hit);
         unsigned cycles = esp_cpu_get_cycle_count() - begin;
         if (cycles > peak)
             peak = cycles;
@@ -179,15 +184,34 @@ static bool survey(int khz, boot_record *out)
             sss = hit.sss;
             pci = hit.pci;
         }
+        tracking += tracked;
+        pss += hit.pss_found;
+        pbch += hit.pbch_attempted;
         if (!ok) {
-            if (tracked && ++failures == 16) {
+            // PSS repeats every 5 ms. A strong peak gives timing and root
+            // even when SSS is ambiguous. Alternate the two half-frames
+            // before resuming the sweep. Only a CRC-valid MIB can lock.
+            if (probes) {
+                probes--;
+                epoch += S31_CPU_US(5000);
+            } else if (!tracked && hit.pss >= CAL_PSS_HINT && hit.pci >= 0) {
+                root = hit.pci % 3;
+                probes = 12;
+                hints++;
+                epoch = start + (int32_t)lroundf((hit.peak - 1920) * (S31_CPU_MHZ / 1.92f)) +
+                        S31_CPU_US(5000);
+            } else if (tracked && ++failures == 32) {
                 tracked = false;
+                scan = start;
                 searches++;
                 n = 0;
             }
             continue;
         }
+        decoded++;
         failures = 0;
+        probes = 0;
+        root = hit.pci % 3;
         locked_pci = hit.pci;
         printf("CAL_MIB khz=%d pci=%d rb=%d ports=%d sfn=%d cfo=%.1f pss=%.2f sss=%.2f crs=%.2f\n", khz,
                hit.pci, hit.rb, hit.ports, hit.sfn, hit.hz, hit.pss, hit.sss, hit.crs);
@@ -213,6 +237,7 @@ static bool survey(int khz, boot_record *out)
                 vTaskDelay(pdMS_TO_TICKS(250));
                 continue;
             }
+            rejected++;
             for (int i = 1; i < n; i++)
                 samples[i - 1] = samples[i];
             n--;
@@ -220,7 +245,10 @@ static bool survey(int khz, boot_record *out)
     }
     printf("CAL_DIAG misses=%u words=%u us=%u peak=%.3f sss=%.3f pci=%d\n", misses, last_count,
            last_cycles / S31_CPU_MHZ, best, sss, pci);
-    printf("CAL_RX khz=%d captures=%d accepted=%d max_dsp_us=%u reacquire=%d\n", khz, good, n, peak / S31_CPU_MHZ, searches);
+    printf("CAL_RX khz=%d captures=%d tracked=%d hints=%d pss=%d pbch_attempts=%d decoded=%d groups=%d "
+           "rejected_windows=%d max_dsp_us=%u reacquire=%d ms=%u\n",
+           khz, good, tracking, hints, pss, pbch, decoded, groups.n, rejected, peak / S31_CPU_MHZ,
+           searches, (unsigned)((esp_timer_get_time() - started) / 1000));
     return stable;
 }
 
