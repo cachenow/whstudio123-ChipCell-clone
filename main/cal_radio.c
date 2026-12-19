@@ -112,7 +112,9 @@ static bool IRAM_ATTR snapshot(uint32_t *trigger)
            cycles < S31_CPU_US(1490);
 }
 
-static bool survey(int khz, boot_record *out)
+// Both reference channels share a deadline. If two full phase sweeps
+// find no usable timing hint, give the next channel the remaining time.
+static bool survey(int khz, boot_record *out, int64_t deadline)
 {
     int lo = (khz + 500) / 1000;
     if (!tune(lo)) {
@@ -121,9 +123,8 @@ static bool survey(int khz, boot_record *out)
     }
     volatile uint32_t *buf = (void *)RF_BANK_B;
     const uint32_t sentinel = 0xa55aa55a;
-    observation samples[CAL_REQUIRED] = {0};
-    int n = 0, good = 0;
-    cal_groups groups = {0};
+    cal_window window = {0};
+    int good = 0;
     estimate result = {0};
     bool stable = false;
     float best = 0, sss = 0;
@@ -137,7 +138,11 @@ static bool survey(int khz, boot_record *out)
     int tracking = 0, decoded = 0, pss = 0, pbch = 0, rejected = 0;
     uint64_t ticks = 0;
     unsigned peak = 0;
-    int64_t started = esp_timer_get_time(), end = started + 20000000;
+    int64_t started = esp_timer_get_time(), end = started + 6000000;
+    if (end > deadline)
+        end = deadline;
+    int blind = 0;
+    int first_ms = -1;
     for (int j = 0; j < MAX_TRIES && esp_timer_get_time() < end; j++) {
         vTaskDelay(1);
         for (int i = 0; i < CAPACITY + 4; i++)
@@ -145,8 +150,12 @@ static bool survey(int khz, boot_record *out)
         // PBCH + SSS + PSS fit for ~718 us of each 10 ms frame.
         // Sweep 16 overlapping phases independent of DSP duration. Once
         // locked, keep the predicted frame epoch across cycle counter wrap.
-        if (!tracked && !probes)
+        if (!tracked && !probes) {
+            if (blind >= 32 && !hints && !decoded)
+                break;
             scan += S31_CPU_US(625);
+            blind++;
+        }
         uint32_t target = tracked || probes ? epoch : scan;
         unsigned now = esp_cpu_get_cycle_count();
         while ((int32_t)(target - now) < (int)S31_CPU_US(50))
@@ -173,8 +182,10 @@ static bool survey(int khz, boot_record *out)
         good++;
         reading hit;
         unsigned begin = esp_cpu_get_cycle_count();
-        bool ok = cal_probe((const uint32_t *)buf + SETTLE, (khz - lo * 1000) * 1000,
-                            tracked ? locked_pci : -1, (tracked || probes) ? root : -1, &hit);
+        const observation *last = tracked ? &window.samples[window.count - 1] : NULL;
+        bool ok = cal_decode((const uint32_t *)buf + SETTLE, (khz - lo * 1000) * 1000,
+                             tracked ? locked_pci : -1, (tracked || probes) ? root : -1,
+                             last, ticks, &hit);
         unsigned cycles = esp_cpu_get_cycle_count() - begin;
         if (cycles > peak)
             peak = cycles;
@@ -187,7 +198,7 @@ static bool survey(int khz, boot_record *out)
         tracking += tracked;
         pss += hit.pss_found;
         pbch += hit.pbch_attempted;
-        if (!ok) {
+        if (!ok || !cal_add(&window, &(observation){ticks, hit})) {
             // PSS repeats every 5 ms. A strong peak gives timing and root
             // even when SSS is ambiguous. Alternate the two half-frames
             // before resuming the sweep. Only a CRC-valid MIB can lock.
@@ -204,10 +215,13 @@ static bool survey(int khz, boot_record *out)
                 tracked = false;
                 scan = start;
                 searches++;
-                n = 0;
+                window.count = 0;
+                result = (estimate){0};
             }
             continue;
         }
+        if (decoded == 0)
+            first_ms = (int)((esp_timer_get_time() - started) / 1000);
         decoded++;
         failures = 0;
         probes = 0;
@@ -215,39 +229,31 @@ static bool survey(int khz, boot_record *out)
         locked_pci = hit.pci;
         printf("CAL_MIB khz=%d pci=%d rb=%d ports=%d sfn=%d cfo=%.1f pss=%.2f sss=%.2f crs=%.2f\n", khz,
                hit.pci, hit.rb, hit.ports, hit.sfn, hit.hz, hit.pss, hit.sss, hit.crs);
-        if (n && (hit.pci != samples[0].hit.pci || hit.rb != samples[0].hit.rb ||
-                  hit.ports != samples[0].hit.ports))
-            continue;
-        bool duplicate = false;
-        for (int i = 0; i < n; i++)
-            duplicate |= hit.sfn == samples[i].hit.sfn;
-        if (duplicate)
-            continue;
         tracked = true;
         epoch = start + (int32_t)lroundf((hit.peak - 1920) * (S31_CPU_MHZ / 1.92f));
-        samples[n++] = (observation){ticks, hit};
-        if (n == CAL_REQUIRED) {
-            if (cal_estimate(samples, khz, S31_CPU_MHZ, &result)) {
-                printf("CAL_GROUP khz=%d pci=%d hz=%.1f span=%.1f timing_ppm=%.3f timing_valid=%d\n", khz,
-                       hit.pci, result.hz, result.span, result.sfo_ppm, result.sfo_valid);
-                stable = cal_group(&groups, &hit, &result, khz, out);
-                if (stable)
-                    break;
-                n = 0;
-                vTaskDelay(pdMS_TO_TICKS(250));
-                continue;
-            }
+        if (window.count < CAL_MIN)
+            continue;
+        if (!cal_estimate(&window, khz, &result)) {
             rejected++;
-            for (int i = 1; i < n; i++)
-                samples[i - 1] = samples[i];
-            n--;
+            continue;
         }
+        *out = (boot_record){.khz = khz,
+                             .pci = hit.pci,
+                             .rb = hit.rb,
+                             .ports = hit.ports,
+                             .hz10 = lroundf(result.hz * 10),
+                             .spread10 = lroundf(result.span * 10),
+                             .tx = 200 * (int)roundf(result.hz * 12500 / khz)};
+        stable = true;
+        break;
     }
+    printf("CAL_WINDOW n=%d used=%d mad=%.1f drift=%.1f span=%.1f first_ms=%d\n",
+           window.count, result.used, result.mad, result.drift, result.span, first_ms);
     printf("CAL_DIAG misses=%u words=%u us=%u peak=%.3f sss=%.3f pci=%d\n", misses, last_count,
            last_cycles / S31_CPU_MHZ, best, sss, pci);
-    printf("CAL_RX khz=%d captures=%d tracked=%d hints=%d pss=%d pbch_attempts=%d decoded=%d groups=%d "
+    printf("CAL_RX khz=%d captures=%d tracked=%d hints=%d pss=%d pbch_attempts=%d decoded=%d used=%d "
            "rejected_windows=%d max_dsp_us=%u reacquire=%d ms=%u\n",
-           khz, good, tracking, hints, pss, pbch, decoded, groups.n, rejected, peak / S31_CPU_MHZ,
+           khz, good, tracking, hints, pss, pbch, decoded, result.used, rejected, peak / S31_CPU_MHZ,
            searches, (unsigned)((esp_timer_get_time() - started) / 1000));
     return stable;
 }
@@ -284,7 +290,10 @@ bool calibrate(void)
     esp_phy_test_start_stop(0);
     cal_init();
     boot_record record = {0};
-    bool ok = survey(2330000, &record) || survey(2624600, &record);
+    int64_t started = esp_timer_get_time(), deadline = started + 8000000;
+    bool ok = survey(2330000, &record, deadline) ||
+              (esp_timer_get_time() < deadline && survey(2624600, &record, deadline));
+    printf("CAL_TIME ms=%u\n", (unsigned)((esp_timer_get_time() - started) / 1000));
     chipcell_rf_off();
     if (!ok)
         return false;
