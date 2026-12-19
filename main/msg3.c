@@ -276,7 +276,7 @@ static void HOT combine(int8_t *llr)
 
 // GCC folds the hot stages into this entry point. Keep the complete
 // receiver in IRAM so cold instruction fetches cannot delay PHICH.
-msg3_result HOT msg3_decode(const msg3_window *window, int hz)
+msg3_result HOT pusch_decode(const msg3_window *window, int hz)
 {
     msg3_result result = {0};
     demodulate(window, hz);
@@ -291,6 +291,14 @@ msg3_result HOT msg3_decode(const msg3_window *window, int hz)
         return result;
     for (int i = 0; i < 56; i++)
         result.mac[i / 8] |= bits[i] << (7 - i % 8);
+    return result;
+}
+
+msg3_result HOT msg3_decode(const msg3_window *window, int hz)
+{
+    msg3_result result = pusch_decode(window, hz);
+    if (!result.crc_ok)
+        return result;
     // One final CCCH SDU, UL-CCCH c1 / rrcConnectionRequest / release 8.
     result.request = result.mac[0] == 0 && (result.mac[1] & 0xe0) == 0x40 && !(result.mac[6] & 1) &&
                      (result.mac[6] & 14) != 14;

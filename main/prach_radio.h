@@ -130,17 +130,39 @@ static bool submit_ra(unsigned h)
 }
 
 #ifdef CONFIG_CHIPCELL_RAR
-// The first Msg3 after SF9 is SF7, two half-frames later. Only a
-// successfully completed PLAY arms this one-shot capture.
-static bool listen_msg3(playback *p, const chipcell_rf_profile_t *profile, unsigned h, unsigned at, bool rf,
-                        const char **reason)
+// SF7 has a single owner. Suppress new random access
+// while waiting for the SR or the granted PUSCH. A new opportunity
+// after 80 ms belongs to a different access attempt.
+enum sf7_kind { SF7_NONE, SF7_MSG3, SF7_SR, SF7_UL };
+static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
+{
+    if (ra.msg3_due && ra.msg3_due == h)
+        return SF7_MSG3;
+    if (ra.ul_due && ra.ul_due == h)
+        return SF7_UL;
+    if (ra.sr_until && h >= ra.sr_until) {
+        ra.sr_expired++;
+        ra.sr_until = 0;
+    }
+    // Sample alternate SR occasions, never the SIB2 staging window.
+    // SF1 in h+1 grants SF7 in h+2, PHICH follows in h+3.
+    return ra.sr_until && rar_opportunity(h) && h + 3 < halves ? SF7_SR : SF7_NONE;
+}
+
+static bool listen_sf7(playback *p, const chipcell_rf_profile_t *profile, unsigned h, unsigned at, bool rf,
+                       const char **reason, enum sf7_kind kind)
 {
     enum { CAP = 15616 };
     _Static_assert(CAP + RA_GUARD < RAR_POINTS && CAP > MSG3_WORDS + 512, "Msg3 RF bounds");
     unsigned target = at + S31_CPU_US(MSG3_START_US);
     if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE) ||
         (int32_t)(target - esp_cpu_get_cycle_count()) < (int)S31_CPU_US(150)) {
-        ra.msg3_missed++;
+        if (kind == SF7_SR)
+            ra.sr_missed++;
+        else if (kind == SF7_UL)
+            ra.ul_missed++;
+        else
+            ra.msg3_missed++;
         return true;
     }
     const uint32_t sentinel = 0xa55aa55au;
@@ -154,24 +176,52 @@ static bool listen_msg3(playback *p, const chipcell_rf_profile_t *profile, unsig
     }
     for (unsigned i = 0; i < RA_GUARD; i++)
         b[CAP + i] = sentinel;
-    *reason = "msg3_adc";
+    *reason = "sf7_adc";
     if (!adc_window(target, rf, MSG3_WORDS, CAP))
         return false;
     unsigned start = esp_cpu_get_cycle_count();
     if (rf)
         select_tx(profile);
-    *reason = "msg3_bounds";
+    *reason = "sf7_bounds";
     if (b[256] == sentinel || b[MSG3_WORDS - 1] == sentinel)
         return false;
     for (unsigned i = 0; i < RA_GUARD; i++)
         if (b[CAP + i] != sentinel)
             return false;
+    if (kind == SF7_SR) {
+        sr_collect(&capture.sr, b, ra.lag16);
+        restore_tail(p, h);
+        unsigned score = sr_score(&capture.sr, tx_hz());
+        unsigned elapsed = esp_cpu_get_cycle_count() - start;
+        if (elapsed > ra.sr_max)
+            ra.sr_max = elapsed;
+        if (score > ra.sr_peak)
+            ra.sr_peak = score;
+        ra.sr_windows++;
+        if (score >= SR_THRESHOLD)
+            ra.sr_hits++;
+        else if (ra.rehearse)
+            ra.sr_forced++;
+        else
+            return true;
+        unsigned begin = esp_cpu_get_cycle_count();
+        *reason = "grant_late";
+        if (!grant_stage(p, at + S31_CPU_US(3900)))
+            return false;
+        unsigned cycles = esp_cpu_get_cycle_count() - begin;
+        if (cycles > ra.grant_max)
+            ra.grant_max = cycles;
+        ra.grant_ready = h + 1;
+        ra.sr_until = 0;
+        return true;
+    }
     msg3_collect(&capture.msg3, b, ra.lag16);
     // CPU0 only reads capture.msg3. CPU1 may restore bank B concurrently.
     ra.feedback_submit = esp_cpu_get_cycle_count();
     __atomic_store_n(&ra.busy, 1, __ATOMIC_RELEASE);
-    *reason = "msg3_submit";
-    if (xTaskNotify(renderer, MSG3_JOB | h, eSetValueWithoutOverwrite) != pdPASS) {
+    *reason = "sf7_submit";
+    if (xTaskNotify(renderer, (kind == SF7_UL ? UL_JOB : MSG3_JOB) | h, eSetValueWithoutOverwrite) !=
+        pdPASS) {
         __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
         return false;
     }
@@ -179,17 +229,20 @@ static bool listen_msg3(playback *p, const chipcell_rf_profile_t *profile, unsig
     unsigned elapsed = esp_cpu_get_cycle_count() - start;
     if (elapsed > ra.msg3_collect_max)
         ra.msg3_collect_max = elapsed;
-    *reason = "msg3_restore_late";
+    *reason = "sf7_restore_late";
     if ((int32_t)(at + S31_CPU_US(3928) - esp_cpu_get_cycle_count()) < 0)
         return false;
-    ra.msg3_captures++;
+    if (kind == SF7_UL)
+        ra.ul_captures++;
+    else
+        ra.msg3_captures++;
     return true;
 }
 
 // SF9 has finished playing. Both banks are CPU-accessible for 136 us.
 // Commit one signed PHICH delta in the prepared SF1, then release A.
 // Never wait for the PDSCH renderer here. A late decode defaults to NACK.
-static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h)
+static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected)
 {
     unsigned start = esp_cpu_get_cycle_count();
     unsigned budget = start - ra.feedback_submit;
@@ -205,6 +258,11 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h)
     if (used > ra.phich_max)
         ra.phich_max = used;
     ra.phich_late += !ready;
+    if (connected) {
+        ra.ul_ack += ack;
+        ra.ul_nack += !ack;
+        return;
+    }
     ra.phich_ack += ack;
     ra.phich_nack += !ack;
     if (ack && (decision & 2))
@@ -287,6 +345,18 @@ static bool ra_finish(bool rf)
            "aborted=%u render_max_cycles=%u mix_max_cycles=%u\n",
            rf, ra.phich_ack, ra.phich_nack, ra.phich_late, ra.phich_max, ra.feedback_budget_min,
            ra.setup_played, ra.setup_late, ra.setup_aborted, ra.setup_render_max, ra.setup_mix_max);
+    printf("SR rf=%u windows=%u hits=%u forced=%u missed=%u expired=%u peak=%u rx_max_cycles=%u grants=%u "
+           "grant_max_cycles=%u\n",
+           rf, ra.sr_windows, ra.sr_hits, ra.sr_forced, ra.sr_missed, ra.sr_expired, ra.sr_peak, ra.sr_max,
+           ra.grants, ra.grant_max);
+    printf("UL rf=%u captures=%u missed=%u decoded=%u crc=%u ack=%u nack=%u dsp_max_cycles=%u\n", rf,
+           ra.ul_captures, ra.ul_missed, ra.ul_decoded, ra.ul_crc, ra.ul_ack, ra.ul_nack, ra.ul_max);
+    printf("UL_MAC bsr=%u last_lcg=%u last_index=%u srb1=%u first_amd=%u other=%u\n", ra.ul_bsr, ra.ul_group,
+           ra.ul_index, ra.ul_srb, ra.ul_first, ra.ul_other);
+    if (ra.ul_captures != ra.ul_decoded ||
+        (!rf && (!ra.grants || ra.sr_missed || ra.ul_missed || ra.grants != ra.sr_windows ||
+                 ra.ul_captures != ra.grants || ra.ul_ack + ra.ul_nack != ra.grants)))
+        return false;
     if (!rf && (ra.phich_late || ra.setup_late || ra.setup_aborted || !ra.setup_played ||
                 ra.setup_played != ra.phich_ack || ra.phich_ack + ra.phich_nack != ra.msg3_captures))
         return false;

@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+// TS 36.321 6.1.2, 6.1.3.1 and 6.2.1. One 56-bit UL-SCH block,
+// before security activation. Consume CEs before an optional SRB1 SDU.
+// Only metadata survives the call. Never log or retain subscriber data.
+typedef struct {
+    unsigned bsr, group, index, srb_bytes, first_amd;
+} first_ul;
+
+static inline bool first_ul_parse(const uint8_t mac[7], first_ul *out)
+{
+    unsigned hdr = 0, ce = 0, bsr_at = 0, bsr_size = 0, len = 0;
+    bool srb = false, phr = false;
+    for (;;) {
+        if (hdr + ce >= 7)
+            return false;
+        unsigned h = mac[hdr++], id = h & 31;
+        bool more = h & 32;
+        if (h & 0xc0)
+            return false;
+        if (id == 31) {
+            if (more && (hdr > 2 || ce || srb))
+                return false;
+        } else if (id == 1 && !srb) {
+            srb = true;
+            if (more) {
+                if (hdr >= 7 || !mac[hdr] || mac[hdr] > 7)
+                    return false;
+                len = mac[hdr++];
+            }
+        } else if (id == 26 && !phr && !srb) {
+            phr = true;
+            ce++;
+        } else if (id >= 28 && id <= 30 && !bsr_size && !srb) {
+            bsr_at = ce;
+            bsr_size = id == 30 ? 3 : 1;
+            ce += bsr_size;
+        } else
+            return false;
+        if (!more) {
+            if (hdr + ce > 7)
+                return false;
+            if (srb && !len)
+                len = 7 - hdr - ce;
+            if (hdr + ce + len > 7 || (id != 31 && hdr + ce + len != 7))
+                return false;
+            break;
+        }
+    }
+    first_ul parsed = {0};
+    if (bsr_size) {
+        unsigned b = mac[hdr + bsr_at];
+        // For long BSR only LCG0 (the default SRB group) is needed.
+        parsed.bsr = 1;
+        parsed.group = bsr_size == 3 ? 0 : b >> 6;
+        parsed.index = bsr_size == 3 ? b >> 2 : b & 63;
+    }
+    if (srb) {
+        if (len < 2)
+            return false;
+        const uint8_t *rlc = mac + hdr + ce;
+        parsed.srb_bytes = len;
+        // AMD, RF=0, FI starts at an SDU boundary, E=0, SN=0.
+        // The first PDCP control-plane PDU has sequence number zero.
+        parsed.first_amd = len >= 3 && (rlc[0] & 0xd7) == 0x80 && !rlc[1] && !rlc[2];
+    }
+    *out = parsed;
+    return true;
+}

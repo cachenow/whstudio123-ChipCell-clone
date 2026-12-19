@@ -171,9 +171,17 @@ bool replay(bool rf, unsigned halves)
             // Even SFNs can require 126, so keep their staging window intact.
             bool listen = h % 4 == 2;
 #ifdef CONFIG_CHIPCELL_RAR
+            enum sf7_kind kind = sf7_plan(h, halves);
+            if (ra.grant_ready && ra.grant_ready == h) {
+                // The SF1 containing the grant has actually finished.
+                ra.grant_ready = 0;
+                ra.grants++;
+                ra.ul_due = h + 1;
+            }
+            bool occupied = ra.sr_until || ra.ul_due || kind == SF7_SR || kind == SF7_UL;
             bool setup = ra.setup_due && ra.setup_due == h;
             bool feedback = false;
-            if (setup)
+            if (setup || occupied)
                 listen = false;
 #endif
             if (!listen)
@@ -200,16 +208,19 @@ bool replay(bool rf, unsigned halves)
             unsigned tail_points = TAIL * PAGE;
             resume = false;
 #ifdef CONFIG_CHIPCELL_RAR
-            if (ra.msg3_due && h == ra.msg3_due) {
-                ra.msg3_due = 0;
-                unsigned captures = ra.msg3_captures;
-                if (!listen_msg3(&p, &profile, h, at, rf, &reason)) {
+            if (kind != SF7_NONE) {
+                if (kind == SF7_MSG3)
+                    ra.msg3_due = 0;
+                if (kind == SF7_UL)
+                    ra.ul_due = 0;
+                unsigned captures = ra.msg3_captures + ra.ul_captures;
+                if (!listen_sf7(&p, &profile, h, at, rf, &reason, kind)) {
                     ok = false;
                     break;
                 }
-                feedback = ra.msg3_captures != captures && h + 1 < halves;
+                feedback = ra.msg3_captures + ra.ul_captures != captures && h + 1 < halves;
             }
-            if (setup ? stage_setup(&p, h, at) : stage_response(&p, h, at)) {
+            if (setup ? stage_setup(&p, h, at) : (!occupied && stage_response(&p, h, at))) {
                 tail_points = RAR_POINTS;
                 resume = h + 1 < halves;
             }
@@ -241,9 +252,10 @@ bool replay(bool rf, unsigned halves)
 #ifdef CONFIG_CHIPCELL_PRACH
 #ifdef CONFIG_CHIPCELL_RAR
             if (feedback)
-                feedback_after_sf9(&p, h);
+                feedback_after_sf9(&p, h, kind == SF7_UL);
             if (setup && tail_points == RAR_POINTS) {
                 ra.setup_played++;
+                ra.sr_until = h + 16; // Msg4 configures at most eight SR attempts, 10 ms apart.
             } else if (tail_points == RAR_POINTS) {
                 record_response(h, RAR_PLAYED);
                 ra.played++;
@@ -278,6 +290,8 @@ bool replay(bool rf, unsigned halves)
             reason = "msg3_incomplete";
         else if (ra.phich_late || ra.setup_late || ra.setup_aborted || ra.setup_played != ra.phich_ack)
             reason = "msg4_incomplete";
+        else if (ra.sr_missed || ra.ul_missed || ra.grants != ra.ul_decoded)
+            reason = "grant_incomplete";
 #endif
         ok = false;
     }

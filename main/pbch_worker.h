@@ -7,6 +7,9 @@
 #ifdef CONFIG_CHIPCELL_RAR
 #include "rar_tx.h"
 #include "msg3.h"
+#include "sr.h"
+#include "first_ul.h"
+#define UL_JOB (1u << 29)
 #define MSG3_JOB (1u << 30)
 // CPU1 writes two bits per possible reception. CPU0 may still be working
 // when a deadline expires, so never write into CPU0's hit ring from CPU1.
@@ -35,6 +38,10 @@ typedef struct {
     unsigned busy;
 #ifdef CONFIG_CHIPCELL_RAR
     bool rehearse;
+    unsigned sr_until, sr_windows, sr_hits, sr_forced, sr_missed, sr_expired, sr_peak, sr_max;
+    unsigned grant_ready, grants, grant_max, ul_due, ul_captures, ul_missed, ul_decoded, ul_crc, ul_max,
+        ul_ack, ul_nack;
+    unsigned ul_other, ul_bsr, ul_group, ul_index, ul_srb, ul_first;
     unsigned msg3_due, msg3_captures, msg3_missed, msg3_collect_max;
     unsigned msg3_decoded, msg3_dmrs, msg3_crc, msg3_requests, msg3_max, msg3_iters;
     unsigned last_request_half, last_cause;
@@ -62,10 +69,39 @@ static union {
     // PRACH -> CPU0 renders RAR in place -> CPU1 mixes it -> later Msg3.
     rar_window rar;
     msg3_window msg3;
+    sr_window sr;
 #endif
 } capture __attribute__((aligned(64)));
 _Static_assert(sizeof capture == sizeof(prach_window), "extra RX buffer");
 #ifdef CONFIG_CHIPCELL_RAR
+// The first connected-mode UL grant deliberately reuses the Msg3 PHY
+// profile. Its payload belongs to a different channel, never to UL-CCCH.
+static void process_ul(unsigned half)
+{
+    unsigned start = esp_cpu_get_cycle_count();
+    msg3_result r = pusch_decode(&capture.msg3, tx_hz());
+    __atomic_store_n(&ra.feedback, (half << 2) | r.crc_ok, __ATOMIC_RELEASE);
+    unsigned cycles = esp_cpu_get_cycle_count() - start;
+    if (cycles > ra.ul_max)
+        ra.ul_max = cycles;
+    ra.ul_decoded++;
+    ra.ul_crc += r.crc_ok;
+    if (r.crc_ok) {
+        first_ul m;
+        if (first_ul_parse(r.mac, &m)) {
+            if (m.bsr) {
+                ra.ul_bsr++;
+                ra.ul_group = m.group;
+                ra.ul_index = m.index;
+            }
+            ra.ul_srb += m.srb_bytes > 0;
+            ra.ul_first += m.first_amd;
+        } else
+            ra.ul_other++;
+    }
+    __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
+}
+
 static void process_msg3(unsigned half)
 {
     unsigned start = esp_cpu_get_cycle_count();
@@ -162,6 +198,11 @@ static void render_task(void *unused)
             continue;
 #ifdef CONFIG_CHIPCELL_PRACH
 #ifdef CONFIG_CHIPCELL_RAR
+        if (request & UL_JOB) {
+            if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE))
+                process_ul(request & ~UL_JOB);
+            continue;
+        }
         if (request & MSG3_JOB) {
             if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE))
                 process_msg3(request & ~MSG3_JOB);
