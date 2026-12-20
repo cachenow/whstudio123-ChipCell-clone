@@ -153,6 +153,18 @@ static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
         return SF7_MSG3;
     if (ra.ul_due && ra.ul_due == h)
         return SF7_UL;
+#ifdef CONFIG_CHIPCELL_IP
+    // Decide once per 80 ms period, after the grant-free SIB2 window.
+    // If five complete periods have passed without a valid data TB,
+    // alternate normal grant periods with PRACH/RAR periods. Keep the
+    // old context until a decoded replacement request. Never cancel HARQ.
+    if (h % HALF_COUNT == 0) {
+        ra.reacquire = ra.refresh && !ra.reacquire && h - ra.last_ul_ok >= 5 * HALF_COUNT;
+        ra.reacquire_cycles += ra.reacquire;
+    }
+    if (ra.reacquire && ra.refresh)
+        return SF7_NONE;
+#endif
     if (ra.pending && rar_opportunity(h) && grant_half(h) == h) {
         if (h + 5 < halves)
             return SF7_GRANT;
@@ -323,6 +335,8 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
         // 376 grants for a 1500-byte SDU, plus room for MAC CEs.
         if (ra.refresh)
             grant_limit = 512;
+        if (ra.refresh && ack)
+            ra.last_ul_ok = h;
 #endif
         ra.ul_ack += ack;
         ra.ul_nack += !ack;
@@ -352,6 +366,10 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
     ra.phich_nack += !ack;
     if (ack && (decision & 2)) {
         ra.refresh = 0;
+#ifdef CONFIG_CHIPCELL_IP
+        ra.reacquire = false;
+        ra.pending = false;
+#endif
         // A retry can move us into an odd frame. Use the next odd SF4
         // for Msg4, leaving the lead of every even frame undisturbed.
         ra.setup_due = h + (h % 4 == 1 ? 1 : 3);
@@ -456,6 +474,8 @@ static bool ra_finish(bool rf)
     printf("LINK direct=%u refresh=%u skipped=%u active=%u\n", ra.direct, ra.advances, ra.ta_skip,
            cell.ctx.stage == EPS_REGISTERED);
 #ifdef CONFIG_CHIPCELL_IP
+    printf("REACQUIRE cycles=%u windows=%u last_ul_ok=%u\n", ra.reacquire_cycles,
+           ra.reacquire_windows, ra.last_ul_ok);
     printf("DRB up=%u down=%u tx_blocks=%u deferred=%u bytes_up=%u bytes_down=%u gaps=%u dup=%u invalid=%u drops=%u\n",
            drb_stats.up, drb_stats.down, ra.data_played, ra.data_deferred, drb_stats.bytes_up,
            drb_stats.bytes_down, drb_stats.gaps, drb_stats.duplicates, drb_stats.invalid, drb_stats.dropped);

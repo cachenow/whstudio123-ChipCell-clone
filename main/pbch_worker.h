@@ -62,6 +62,8 @@ typedef struct {
     unsigned ta_ready, ta_skip;
 #ifdef CONFIG_CHIPCELL_IP
     unsigned data_due, data_ready, data_played, data_deferred;
+    unsigned last_ul_ok, reacquire_windows, reacquire_cycles;
+    bool reacquire;
 #endif
     unsigned dl_due, refresh, advances, direct;
     unsigned gaps, duplicates, invalid, overflow;
