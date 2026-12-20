@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
 #include "rar.h"
 #include "replay.h"
 
@@ -19,6 +22,10 @@ bool status_stage(playback *p, const rar_window *in, unsigned deadline);
 bool dcch_render(rar_window *out, const uint8_t mac[18]);
 bool dcch_stage(playback *p, const rar_window *in, bool ndi, unsigned deadline);
 enum { CONTROL_SAMPLES = 2292 };
+#ifdef CONFIG_SPIRAM
+void cache_control(unsigned slot, const int8_t *control, unsigned start);
+void cache_grants(void);
+#endif
 bool grant_write(playback *p, const int8_t *control, unsigned deadline);
 void phich_prepare(const int8_t *delta);
 void phich_apply(playback *p, bool ack);

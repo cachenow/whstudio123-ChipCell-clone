@@ -27,6 +27,13 @@ void rar_tx_init(void)
 {
     fft128_init();
     phich_prepare(phich_delta);
+#ifdef CONFIG_SPIRAM
+    cache_control(0, rar_base, 64000);
+    cache_control(1, setup_base, 64000);
+    cache_control(2, dcch_zero, 64000);
+    cache_control(3, status_control, 64000);
+    cache_grants();
+#endif
 }
 
 static inline float component(const uint8_t *bits, int bit)

@@ -89,3 +89,15 @@ bool data_grant_stage(playback *p, bool ndi, unsigned deadline)
 {
     return grant_write(p, ndi ? data_grant1 : data_grant0, deadline);
 }
+
+#ifdef CONFIG_SPIRAM
+void cache_grants(void)
+{
+    cache_control(4, grant_zero, PHICH_START);
+    cache_control(5, grant_control, PHICH_START);
+#ifdef CONFIG_CHIPCELL_IP
+    cache_control(6, data_grant0, PHICH_START);
+    cache_control(7, data_grant1, PHICH_START);
+#endif
+}
+#endif

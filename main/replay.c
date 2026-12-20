@@ -383,18 +383,63 @@ static inline bool mix_expired(uint32_t deadline)
 #endif
 }
 
+#ifdef CONFIG_SPIRAM
+// Only the control symbols are fixed. Never cache subscriber payloads.
+// Rebuild between rehearsals because the reference correction can change.
+static struct {
+    const int8_t *key;
+    uint32_t *iq;
+    unsigned start;
+} controls[8];
+void cache_control(unsigned slot, const int8_t *control, unsigned start)
+{
+    if (slot >= sizeof controls / sizeof *controls)
+        return;
+    uint32_t *v = controls[slot].iq;
+    if (!v)
+        v = heap_caps_aligned_alloc(64, CONTROL_SAMPLES * sizeof *v, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!v)
+        return;
+    uint32_t phase = start * increment;
+    for (unsigned j = 0; j < CONTROL_SAMPLES; j++, phase += increment) {
+        uint32_t word = expand(control + 2 * j);
+        v[j] = increment ? rotate(word, phase) : word;
+    }
+    controls[slot].iq = v;
+    controls[slot].key = control;
+    controls[slot].start = start;
+}
+#endif
+
+static bool HOT write_control(uint32_t *dst, const int8_t *control, unsigned start, unsigned deadline)
+{
+#ifdef CONFIG_SPIRAM
+    for (unsigned i = 0; i < sizeof controls / sizeof *controls; i++) {
+        if (controls[i].key == control && controls[i].start == start) {
+            if (mix_expired(deadline))
+                return false;
+            s31_rf_copy_words(dst, controls[i].iq, CONTROL_SAMPLES);
+            return !mix_expired(deadline);
+        }
+    }
+#endif
+    uint32_t phase = start * increment;
+    for (unsigned j = 0; j < CONTROL_SAMPLES; j++, phase += increment) {
+        if (!(j % PAGE) && mix_expired(deadline))
+            return false;
+        uint32_t v = expand(control + 2 * j);
+        dst[j] = increment ? rotate(v, phase) : v;
+    }
+    return true;
+}
+
 // The SF1 grant replaces only PCFICH, CRS and PDCCH symbols.
 // Keep PSS in the third DwPTS symbol intact. A timeout cancels playback.
 bool HOT grant_write(playback *p, const int8_t *control, unsigned deadline)
 {
     _Static_assert(PHICH_START + CONTROL_SAMPLES <= LEAD * PAGE, "grant bounds");
-    uint32_t phase = PHICH_START * increment;
-    for (unsigned j = 0; j < CONTROL_SAMPLES; j++, phase += increment) {
-        if (!(j % PAGE) && mix_expired(deadline))
-            return false;
-        uint32_t v = expand(control + 2 * j);
-        p->a[PHICH_START + j] = increment ? rotate(v, phase) : v;
-    }
+    if (!write_control(p->a + PHICH_START, control, PHICH_START, deadline))
+        return false;
     p->dirty_grant = true;
     return true;
 }
@@ -403,18 +448,12 @@ bool HOT grant_write(playback *p, const int8_t *control, unsigned deadline)
 // SF9 was staged before this call. Its CRS is already in bank B.
 bool HOT rar_mix(uint32_t *dst, const int8_t *base, const int16_t (*symbols)[2], uint32_t deadline)
 {
-    enum { CONTROL = 2292 };
-    uint32_t phase = 64000u * increment;
-    for (unsigned j = 0; j < CONTROL; j++, phase += increment) {
-        if (!(j % PAGE) && mix_expired(deadline))
-            return false;
-        uint32_t v = expand(base + j * 2);
-        dst[j] = increment ? rotate(v, phase) : v;
-    }
+    if (!write_control(dst, base, 64000, deadline))
+        return false;
     // Linear interpolation of the central 36/128 bins. Q4 x 25
     // maps to IQ10 with a rounded reciprocal of 400 in Q20.
     int frac = 1;
-    for (unsigned j = CONTROL; j < RAR_POINTS; j++) {
+    for (unsigned j = CONTROL_SAMPLES; j < RAR_POINTS; j++) {
         if (!(j % PAGE) && mix_expired(deadline))
             return false;
         int i = (((25 - frac) * symbols[0][0] + frac * symbols[1][0]) * 2621 + 524288) >> 20;
