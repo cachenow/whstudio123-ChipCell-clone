@@ -9,6 +9,7 @@
 | 想改什么 | 在哪里改 | 还要注意什么 |
 | --- | --- | --- |
 | 广播时长、发射开关、演练、缓存校频或以太网 | `idf.py --preview menuconfig` → **ChipCell** · [配置定义](../main/Kconfig.projbuild) | 保存后重新编译。[默认值](../sdkconfig.defaults)用于初始化新配置。复用已有目录时核对本地 `sdkconfig`。 |
+| 串口详情 | `CONFIG_CHIPCELL_VERBOSE` | 默认关闭。开启后可查看逐帧 MIB、射频寄存器和完整时序统计。仅排查上行时才需要 `CONFIG_CHIPCELL_UL_TRACE`。 |
 | 网页内容 | [main/page.c](../main/page.c) 的 `BODY` | 可把 `Welcome to ChipCell.` 换成等长的 `Welcome to MyLabLTE.`。字节数改变时，按整段 HTML 正文的新字节数同步改 `Content-Length` 和长度断言。 |
 | 用户资料 | [测试卡](usim.zh-CN.md) → [S31 的 NVS](subscriber.zh-CN.md) | 密钥不要写进源码。只更新应用可保留用户计数器。 |
 | 小区中心频率 | [radio/rf_channel.h](../radio/rf_channel.h) 的 `RF_CARRIER_MHZ` | 以整数 MHz 为单位，编译时生效。下文有例子。 |
@@ -17,9 +18,11 @@
 | APN 或 IP | [main/eps.c](../main/eps.c) 中的 `send_nas`、[网关](../main/gateway.c)、[承载](../main/bearer.c)、[IP 过滤](../main/ip_filter.h) | APN `babylte` 和手机地址 `172.16.0.2` 编在默认承载消息中。长度变化会影响二进制编码，地址和过滤规则也要配套。 |
 | 频段、PLMN、PCI、带宽或上下行时隙配比 | [波形表](../main/waveform/)与[固件架构](architecture.zh-CN.md) | 当前表和接入时序对应一个固定小区。要换配置，需重新生成并验证相关波形、信令及时序。离线生成器另行维护。 |
 
+默认广播 60 秒。在 ChipCell 菜单可将 `CONFIG_CHIPCELL_LAB_SECONDS` 设为 60～3600 秒。长测有[已知稳定性问题](results.zh-CN.md)。保持 `CONFIG_ETH_DMA_USE_PSRAM` 关闭。将以太网 DMA 放进 PSRAM 曾在射频运行时触发 `Cache_WriteBack_Addr` 非对齐访问。
+
 ## 示例 · 在 B41 内把中心频率提高 1 MHz
 
-**目前只有 2500 MHz 完成了真机验证。** 下面的 2501 MHz 只做编译检查，射频性能、搜网和注册均待验证。实验只限获准且隔离的射频环境，整个信道都要留在获准范围内。准备时关闭发射及缓存校频。
+**目前只有 2500 MHz 完成了真机验证。** 下面的 2501 MHz 只做编译检查，射频性能、搜网和注册均待验证。实验只限获准且隔离的射频环境，整个信道都要留在获准范围内。准备时保持板子断电，关闭缓存校频。
 
 1. 在 [radio/rf_channel.h](../radio/rf_channel.h) 只改这一行。
 
@@ -29,7 +32,7 @@
    ```
 
 2. 保留 `RF_CHANNEL 14u`，它用于厂商校准音。[收发 PLL](../radio/rf_profile.c) 共用上面的中心频率。校频会按目标中心频率换算测得的偏差，再按 200 Hz 取整。其他中心频率留下的校频记录无法通过[缓存检查](../main/holdover.h)。
-3. 执行 `idf.py --preview build`。关闭发射做演练时，查看 `PLAY rf=0 MHz=2501`。这只能核对编译值。编译成功或 PLL 状态正常都不能证明实际发射频率准确。
-4. 若具备获准的射频测试条件，按[屏蔽箱演示](getting-started.zh-CN.md)操作。分区布局相同时只更新应用。核对 `RF_CHANNEL` 中的 `center_hz=2501000000`，用独立仪器测量载波，再分别检查搜网、注册和网页收取。改回 `2500u` 并重新编译即可恢复原配置。
+3. 执行 `idf.py --preview build`。编译成功或 PLL 状态正常都不能证明实际发射频率准确。
+4. 若具备获准的射频测试条件，按[屏蔽箱演示](getting-started.zh-CN.md)操作。分区布局相同时只更新应用。核对 `phase=broadcast` 中的 `MHz=2501`，用独立仪器测量载波，再分别检查搜网、注册和网页收取。改回 `2500u` 并重新编译即可恢复原配置。
 
 **想试 NoModem？** 建议先改扫描器的搜索范围，ChipCell 保持 2500 MHz。换中心频率仍然是 TDD 和 25 RB。详见[仅接收实验及限制](interop.zh-CN.md)。

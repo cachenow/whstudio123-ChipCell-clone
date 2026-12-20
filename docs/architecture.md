@@ -8,6 +8,8 @@ When the phone requests the local page, CPU1 captures a short uplink window. CPU
 
 [![Start-up reference calibration, three downlink sources, PRACH and PUSCH reception, and a feedback loop from valid uplink data to the RX mixer.](figures/radio-paths.svg)](figures/radio-paths.svg)
 
+**Serial output.** The [startup task](../main/main.c) on CPU0 reads [event flags](../main/progress.h) every 200 ms and prints each milestone once. A flag records a past event and does not indicate continued service. Playback, decoding and HTTP callbacks only set flags. For the detailed counters below, enable `CONFIG_CHIPCELL_VERBOSE`. Uplink tracing has its own switch.
+
 ## Where the sample rate changes
 
 **5 MHz** is the LTE channel width. The radio plays and captures **16 million complex samples per second**. ChipCell saves work by calculating only the changing center resource blocks at **1.92 Msps**. The fixed waveform already contains the rest of the cell signals.
@@ -36,21 +38,21 @@ For registered PUSCH data only, CPU0 feeds one eighth of the measured phase drif
 
 Both channels share an eight-second search budget, with a six-second initial budget per channel. Once nine valid observations have accumulated on one channel, that channel can use the remaining shared budget. Time is checked before each capture, so the last decode may finish slightly later. `CAL_TIME ms` starts at the first tune and excludes rehearsal, PHY initialization and restart. By default a failed search leaves RF off. If the first 16 timing positions give no valid decode, the receiver tries gain code 78 after 71 within the same budget.
 
-After the first MIB, capture timestamps predict the frame number and PBCH phase. The receiver verifies the CRC, frame number, cell, bandwidth and antenna count on each decode. `CAL_WINDOW` reports the window size, inlier count, median absolute deviation (MAD), difference between the last and first six-frame medians, and inlier span. The window holds up to 30 frames. The inlier radius about the median is 3.5 MAD, bounded below by 100 Hz and above by half the span limit. At least 18 frames and two thirds of the window must agree. The span limit is the smaller of 0.2 ppm and 500 Hz. The endpoint medians must differ by at most 75% of that limit. `CAL_RESULT tx_hz` is the proposed correction at 2500 MHz. RX-only tests cannot verify the transmitted frequency.
+After the first MIB, capture timestamps predict the frame number and PBCH phase. The receiver verifies the CRC, frame number, cell, bandwidth and antenna count on each decode. `CAL_WINDOW` reports the window size, inlier count, median absolute deviation (MAD), difference between the last and first six-frame medians, and inlier span. The window holds up to 30 frames. The inlier radius about the median is 3.5 MAD, bounded below by 100 Hz and above by half the span limit. At least 18 frames and two thirds of the window must agree. The span limit is the smaller of 0.2 ppm and 500 Hz. The endpoint medians must differ by at most 75% of that limit. `CAL_RESULT tx_hz` is the proposed correction at 2500 MHz. Measure the transmitted frequency independently.
 
 The lab profile uses B41 at 2500 MHz, PCI 42, PLMN 00101, 25 RB, TDD configuration 1 and special subframe configuration 0. A successful run reports `tx_complete` and returns to idle. A completed playback counter alone cannot verify RF quality or phone reception.
 
 ## Listening for a phone
 
-Enable `CONFIG_CHIPCELL_PRACH` in the ChipCell menu to rehearse the buffer handoff and correlation without transmitting. On a fresh configuration, PRACH defaults on when shielded TX is enabled. A dry run uses synthetic buffer contents. Only a shielded broadcast with both options enabled listens for real uplink preambles.
+The default configuration includes PRACH and random access responses. Warmup exercises the buffer handoff and correlator with synthetic data. During broadcast the radio listens for real preambles.
 
 The current SIB2 offers PRACH in subframe 3 every 10 ms. The receiver covers odd frame numbers only, once per 20 ms. This leaves the longer flash reads in even frames undisturbed. CPU1 takes a bounded 16 Msps snapshot into bank B, copies selected sample pairs to 8 KiB of SRAM and restores all 108 downlink pages before SF4. CPU0 runs a 1,024-point correlation after SF4. The two-sample averaging stage is intended for an isolated single phone. Its rejection of other channels is limited.
 
 After RF shutdown, check the `PRACH` summary. With preamble monitoring alone, a full 60 s run should have 3,000 captures and analyses with zero skips. Cycle counts use 320 cycles per microsecond. Up to 16 recent `PRACH_HIT` records show the candidate preamble ID, residual delay in 16 Msps samples, seven-byte response and disposition. The delay includes unmeasured hardware latency.
 
-### Optional single-phone access experiment
+### Single-phone access
 
-`CONFIG_CHIPCELL_RAR` requires PRACH and defaults on for a fresh shielded TX configuration. With TX off, startup exercises detection and forces synthetic responses at eligible opportunities. With shielded TX enabled, a detected preamble can trigger a real SF9 downlink response, which may cause a phone to transmit Msg3. Use an isolated test phone and RF enclosure. ChipCell replies with Msg4, schedules seven-byte uplink blocks and extracts the initial NAS message. A received Attach Request does not register a phone.
+A detected preamble can trigger an SF9 downlink response, which may cause a phone to transmit Msg3. ChipCell replies with Msg4, schedules seven-byte uplink blocks and extracts the initial NAS message. A received Attach Request alone does not register a phone.
 
 - SF3 uses format 0. SF9 uses RA-RNTI 4, DCI 1A, central PRBs 11–13 and a 56-bit RAR. The grant uses temporary C-RNTI `0x1234`, three PRBs and MCS 0. Only one phone and timing advance 0–17 are supported.
 - The firmware reserves the last odd frame in each 80 ms cycle for SIB2 preparation. Msg4 also reserves the preceding SF3 capture and corresponding RAR opportunity because it shares bank B. During RF operation, only current-frame detections qualify. A late result leaves the original SF9 in place. A partial write requires a full restore before the TX deadline.

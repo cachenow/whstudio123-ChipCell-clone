@@ -2,7 +2,7 @@
 
 **English** · [简体中文](CONTRIBUTING.zh-CN.md) · [ChipCell home](README.md)
 
-Start with the [receive-only build](docs/getting-started.md). You can check compilation, capture timing and calibration without a test SIM. Hardware transmission is optional and requires an authorized, RF-isolated setup.
+Start with a clean [ESP-IDF build](docs/getting-started.md). No board is needed to compile. Flashing or resetting can start RF automatically. Use hardware only in an authorized, RF-isolated setup.
 
 Choose a reproducible experiment from the [roadmap](ROADMAP.md). Check the [settings guide](docs/settings.md) before changing a parameter.
 
@@ -16,7 +16,7 @@ Share only the relevant redacted counters. Remove serial numbers, MAC addresses,
 
 - Keep patches focused. Put host experiments, generated builds and personal settings outside the firmware tree.
 - Include timing evidence for changes to the RF path. Report playback gaps, late feedback and missed captures separately from CRC failures. Compare runs with the same build options and traffic.
-- For changes to fixed tables, document the generator revision, cell parameters, table provenance and how the output was verified. Keep the default build TX-off.
+- For changes to fixed tables, document the generator revision, cell parameters, table provenance and how the output was verified.
 - Update both language editions together. Keep English in the unqualified Markdown file and use `.zh-CN.md` for Simplified Chinese. Link each pair at the top of both pages.
 
 ## Before sharing a source snapshot

@@ -32,11 +32,11 @@ Use **one matched test profile** for the card and the S31. Keep the original fie
 
 ## Write once, then check
 
-1. With the S31 still in receive-only mode, insert the dedicated test USIM into the reader as shown by its manufacturer. Keep only the intended reader and card connected. Open the matching writer and select **Read Card**. Verify the card identifier before editing.
+1. With the S31 unplugged, insert the dedicated test USIM into the reader as shown by its manufacturer. Keep only the intended reader and card connected. Open the matching writer and select **Read Card**. Verify the card identifier before editing.
 2. Check the **LTE / WCDMA** or **USIM** page. If admin authentication is required, use only the ADM supplied for this card. Stop on an error. Guessing can exhaust the retry counter. Keep any backups outside the repository.
 3. Fill in the table above. Set the home network and any required preferred LTE network entry to `00101`. Preserve unrelated roaming lists and other applications. If the utility requires a phone number or ICCID, use the values assigned by the issuer. Do not invent identifiers.
 4. Check the selected card, two-digit MNC and OPc mode again. Select **Write Card** once. Wait for completion before removing it. Reinsert the card, select **Read Card**, and verify the readable fields. Secret fields can be write-only. A successful write alone does not prove authentication.
-5. [Provision the S31](subscriber.md) with the same profile. Insert the USIM into the phone and select it for cellular data. If an APN is required use `babylte`, IPv4. Leave username and password empty. Continue with the [shielded phone demo](getting-started.md).
+5. Insert the USIM into the phone and select it for cellular data. Follow the [shielded demo](getting-started.md) to install the firmware and [provision the S31](subscriber.md) with the matching profile. Try automatic APN settings first. Enter `babylte` (IPv4) only if needed.
 
 ## Check the result
 

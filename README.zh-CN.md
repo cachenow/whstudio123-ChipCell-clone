@@ -21,7 +21,7 @@
 
 [快速上手](docs/getting-started.zh-CN.md) · [测试卡写卡](docs/usim.zh-CN.md) · [修改参数](docs/settings.zh-CN.md) · [实测结果](docs/results.zh-CN.md) · [路线图](ROADMAP.zh-CN.md)
 
-**默认关闭发射。** 发射版仅限获准且射频隔离的实验环境。复位可能自动开始发射，打开屏蔽箱前请先断电。
+**请合理使用无线电频谱资源。** 我们在受控的射频屏蔽环境中完成了手机接入实验。请遵守所在地的无线电管理法律法规，取得所需许可，避免干扰其他无线电用户。**烧写、上电或复位后均可能自动发射，即使尚未配置测试卡。** 仅在获准且射频隔离的实验环境中使用，打开屏蔽箱前请先断电。
 
 [![手机通过 LTE 访问同一颗 ESP32-S31 上的网页。CPU1 控制射频时序，CPU0 处理基带，lwIP 提供网页。底部为十个 TDD 子帧。](docs/figures/architecture.zh-CN.svg)](docs/figures/architecture.zh-CN.svg)
 
@@ -33,18 +33,42 @@
 2. **只算中间用到的那段频带。** 小区对外广播 25 个资源块，下行信令应答只用其中 3 个，下载数据只用 5 个。这样就能在 1.92 Msps 下用 128 点逆变换[生成应答](main/rar_tx.c)，写入射频内存时再插值到 16 Msps。
 3. **只编码变化的部分。** 在固定配置下，随机接入应答只有 11 个输入比特会变。提前算好[一份基准码字和 11 份差分掩码](main/rar_tx.c)，收到手机的接入前导、测出到达时延后，按实际取值选出几份掩码做异或，就能得到这次应答的编码结果。
 4. **只在约定的时间听。** 上行数据的发送时刻由基站指定，S31 可以[只采集那一小段信号](main/prach_radio.h)。把解码需要的样点取出来，就能把同一块射频内存还给发射端。CPU0 继续解码时，CPU1 已经可以准备下行。
-5. **手机还没发完，下一次授权就可以备好。** 带 PSRAM 的版本可以在接收前，把[确认应答和下一次上行授权](main/prach_radio.h)提前放进片内 SRAM。第 9 子帧播完，留给切换的时间只有 136 µs。只有这次译码成功、手机还有数据要发，才会用上这份授权。
+5. **手机还没发完，下一次授权就可以备好。** S31 可以在接收前，把[确认应答和下一次上行授权](main/prach_radio.h)提前放进片内 SRAM。第 9 子帧播完，留给切换的时间只有 136 µs。只有这次译码成功、手机还有数据要发，才会用上这份授权。
 
 代价是灵活性。改变资源布局需要重新生成波形表，下载时也用不满全部 25 个资源块。[射频链路详图](docs/architecture.zh-CN.md)进一步解释了两种插值方法、定时播放，以及为什么手机导频只用来微调接收频率。
 
-## 从手头的设备开始
+## 第一次使用
 
-| 我有什么 | 第一步做什么 |
+用 **ESP32-S31-Function-CoreBoard-1（N16R16）**、一部支持 B41 的手机和一张[可编程测试 USIM](docs/usim.zh-CN.md)。在屏蔽环境内提供隔离的 2330.0 或 2624.6 MHz LTE 参考信号。
+
+1. [烧写完整固件](docs/getting-started.zh-CN.md)，用同一份测试卡资料[配置板端用户](docs/subscriber.zh-CN.md)。板端只需配置一次。
+2. 每次正常上电，S31 自动搜索参考小区、校频、软重启一次，然后在 2500 MHz 广播 60 秒。无需串口命令。
+3. 手机选测试卡上网，关闭 Wi-Fi。看到 `event=bearer_ready` 后打开 **`http://172.16.0.1/`**。先使用自动 APN，手机缺少可用配置时再手填 `babylte`（IPv4）。
+
+想自己编译？加载[指定 ESP-IDF](https://github.com/espressif/esp-idf/tree/624ded6069c4399e190d62b39ea67d2789ea496f) 后在干净的工程根目录执行下面两条命令，默认包含手机接入、鉴权和本地网页。无需虚拟机或 Docker。
+
+```sh
+idf.py --preview set-target esp32s31
+idf.py --preview build
+```
+
+[改网页、频点、时长或以太网](docs/settings.zh-CN.md) · [eSIM 与 NoModem 兼容性（待验证）](docs/interop.zh-CN.md)
+
+### 串口看到哪一步了？
+
+USB Serial/JTAG，115200。下表只列关键字。广播期间，首次到达每一步时提示一次。
+
+| 串口关键字 | 进度 |
 | --- | --- |
-| ESP32-S31、16 MiB Flash、40 MHz 晶振和一根 USB 线 | [关闭发射编译并上电](docs/getting-started.zh-CN.md)。不需要卡。先看串口有没有 `ChipCell phase=warmup rf=off`。缺少合适的参考信号时，板子会停在 `no_reference`。 |
-| B41 手机和一张可编程测试 USIM | 选择 N16R16 构建，准备隔离的 2330.0 或 2624.6 MHz LTE 参考信号。[准备测试卡](docs/usim.zh-CN.md)，[首次配置板子](docs/subscriber.zh-CN.md)，再按[屏蔽箱手机演示](docs/getting-started.zh-CN.md)操作。 |
-| 一张 eSIM 或另一块运行 NoModem 的 ESP32 | [先看兼容性](docs/interop.zh-CN.md)。两条路径都待验证。 |
-| 已经跑通的设备 | [改网页、换频点或开启以太网](docs/settings.zh-CN.md)。 |
+| `phase=warmup` → `phase=scan` | 预热约 10 秒，随后在 `khz` 所示频点搜索参考小区 |
+| `CAL_RESULT source=fresh` → `phase=apply` | 本次校频成功，`phase=restart` 后自动重启并应用 `tx_hz` 补偿 |
+| `EPS vectors=8` | 鉴权数据已就绪。若为 `0`，仍能广播，手机无法注册 |
+| `phase=broadcast` → `event=on_air` | 开始发射初始化，随后板端完成首个广播半帧 |
+| `event=connection_request` → `event=authenticated` → `event=registered` | 收到手机接入请求，鉴权通过，完成注册 |
+| `event=bearer_ready` → `event=http_get` | 板端数据接口已就绪，随后收到了网页请求。页面是否显示请看手机 |
+| `state=tx_complete rf=off` | 定时广播结束，射频已关闭 |
+
+看到 `state=no_reference` 表示本次未取得合格参考，默认停止发射流程。其他情况见[故障排查](docs/getting-started.zh-CN.md)。
 
 ## 性能实测
 

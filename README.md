@@ -21,7 +21,7 @@ The demo serves one phone and a local page. A “no internet” warning is expec
 
 [Get started](docs/getting-started.md) · [Set up a test SIM](docs/usim.md) · [Change settings](docs/settings.md) · [Results](docs/results.md) · [Roadmap](ROADMAP.md)
 
-**TX is off by default.** Use a transmit build only in an authorized, RF-isolated lab. Resetting the board can start transmission. Disconnect power before opening the enclosure.
+**Responsible radio use.** We tested the phone in a controlled, RF-shielded environment. Follow local spectrum regulations, obtain any required authorization and prevent interference with other users. **Flashing, powering up or resetting can start transmission even without a subscriber.** Use only in an authorized, RF-isolated lab. Disconnect power before opening the enclosure.
 
 [![One ESP32-S31 serves a phone over LTE. CPU1 handles radio timing, CPU0 processes the baseband and lwIP serves the page. The strip shows the ten TDD subframes.](docs/figures/architecture.svg)](docs/figures/architecture.svg)
 
@@ -33,18 +33,42 @@ At 16 million complex samples per second, a 5 ms half-frame spans **80,000 IQ sa
 2. **Compute just the center of the channel.** The cell advertises 25 resource blocks. A signaling reply uses three and a data reply uses five. That lets the S31 [generate the response](main/rar_tx.c) with a 128-point inverse FFT at 1.92 Msps, then interpolate it to 16 Msps as it writes to radio memory.
 3. **Encode the difference.** Only 11 input bits can change in our random access response. [One baseline and 11 precomputed masks](main/rar_tx.c) let the S31 assemble the correct coded bits with XOR. The phone’s actual preamble and timing determine which masks to use.
 4. **Listen in short bursts.** The S31 tells the phone when to send its data. It [captures that window](main/prach_radio.h), saves just the samples the decoder needs and returns the same radio memory to the transmitter. CPU0 can finish decoding while CPU1 prepares the downlink.
-5. **Prepare a reply before the phone finishes.** On the PSRAM build, the firmware can [stage an ACK and the next uplink grant](main/prach_radio.h) in fast SRAM before reception. Once subframe 9 finishes playing, only 136 µs remain to switch buffers. The S31 uses the prepared grant only if decoding succeeds and the phone has more data to send.
+5. **Prepare a reply before the phone finishes.** The firmware can [stage an ACK and the next uplink grant](main/prach_radio.h) in fast SRAM before reception. Once subframe 9 finishes playing, only 136 µs remain to switch buffers. The S31 uses the prepared grant only if decoding succeeds and the phone has more data to send.
 
-That saves CPU time at the cost of throughput. A download can use only five of the 25 blocks, and changing the resource layout requires new tables. [See the radio diagram](docs/architecture.md) for the two interpolation methods, timed playback and receive-only frequency tracking.
+That saves CPU time at the cost of throughput. A download can use only five of the 25 blocks, and changing the resource layout requires new tables. [See the radio diagram](docs/architecture.md) for the two interpolation methods, timed playback and uplink frequency tracking.
 
-## Start with what you have
+## First run
 
-| I have… | What to do first |
+Use an **ESP32-S31-Function-CoreBoard-1 (N16R16)**, a Band 41 phone and a [programmable test USIM](docs/usim.md). Supply an isolated LTE reference at 2330.0 or 2624.6 MHz inside the shielded setup.
+
+1. [Flash the firmware](docs/getting-started.md) and [provision the board once](docs/subscriber.md) with the test USIM’s credentials.
+2. On each normal power-up the S31 searches for a reference cell, calibrates, restarts once and broadcasts at 2500 MHz for 60 seconds. No serial commands are required.
+3. Select the test SIM for mobile data and turn off Wi-Fi. Open **`http://172.16.0.1/`** when you see `event=bearer_ready`. Use automatic APN settings first. If the phone lacks a working profile, enter `babylte` (IPv4).
+
+Building from source? Activate the [pinned ESP-IDF](https://github.com/espressif/esp-idf/tree/624ded6069c4399e190d62b39ea67d2789ea496f) and run these commands in a clean project root. The defaults include phone access, authentication and the local page. No VM or Docker needed.
+
+```sh
+idf.py --preview set-target esp32s31
+idf.py --preview build
+```
+
+[Change the page, frequency, duration or Ethernet mode](docs/settings.md) · [eSIM and NoModem compatibility (unverified)](docs/interop.md)
+
+### Follow progress on the serial console
+
+USB Serial/JTAG, 115200 baud. Look for these keywords. During the broadcast each event appears on its first occurrence.
+
+| Serial keywords | What happened |
 | --- | --- |
-| An ESP32-S31, 16 MiB flash, 40 MHz crystal and USB cable | [Build and boot with TX off](docs/getting-started.md). No SIM needed. Look for `ChipCell phase=warmup rf=off`. Without a suitable reference, the board stops at `no_reference`. |
-| A Band 41 phone and a programmable test USIM | Use the N16R16 build and an isolated LTE reference at 2330.0 or 2624.6 MHz. [Prepare the card](docs/usim.md), [provision the board once](docs/subscriber.md), then follow the [shielded phone demo](docs/getting-started.md). |
-| An eSIM or a second ESP32 running NoModem | [Check compatibility first](docs/interop.md). Both experiments are unverified. |
-| A working setup | [Change the page, frequency or Ethernet mode](docs/settings.md). |
+| `phase=warmup` → `phase=scan` | About ten seconds of warmup, then a reference search at the displayed `khz` |
+| `CAL_RESULT source=fresh` → `phase=apply` | Calibration succeeded. At `phase=restart` the board reboots once to apply `tx_hz` |
+| `EPS vectors=8` | Authentication data ready. With `0`, the cell can broadcast but the phone cannot register |
+| `phase=broadcast` → `event=on_air` | TX initialization started, then the board completed the first broadcast half-frame |
+| `event=connection_request` → `event=authenticated` → `event=registered` | Phone requested access, passed authentication and completed registration |
+| `event=bearer_ready` → `event=http_get` | Board data interface ready, then a page request arrived. Confirm delivery on the phone |
+| `state=tx_complete rf=off` | Timed broadcast ended and RF is off |
+
+With `state=no_reference` the board could not lock to a suitable reference and stops by default. See [troubleshooting](docs/getting-started.md) for other outcomes.
 
 ## Measured performance
 

@@ -15,7 +15,7 @@ See [measurements and limitations](docs/results.md) for the conditions of each r
 
 ## Next · make the demo reproducible
 
-- [ ] **First run.** From a clean checkout on a second board, verify TX-off boot, reference lock, protected registration and the exact page body. Record the board variant, SDK revision and build options.
+- [ ] **First run.** From a clean checkout on a second board, verify automatic reference search, calibration and broadcast, protected registration and the exact page body. Record the board variant, SDK revision and build options.
 - [ ] **Browser.** Capture an actual browser load over mobile data with Wi-Fi off. Check the route and board GET counter. Publish only the page and address, with no subscriber or handset identifiers.
 - [ ] **Repeatability.** Try ten cold starts. Report calibration successes, registrations, successful first GETs and elapsed time for each stage. Include failed runs.
 - [ ] **Continuity.** Investigate the [first missed GET at 237 s and the subsequent lockup reset report](docs/results.md). Repeat the 10-minute run with a local request every 10 seconds. Verify all 60 responses, phone service and final playback counters.

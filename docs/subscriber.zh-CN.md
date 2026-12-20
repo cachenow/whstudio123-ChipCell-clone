@@ -4,18 +4,18 @@
 
 先看[实体卡写卡指南](usim.zh-CN.md)或[eSIM 兼容性](interop.zh-CN.md)。本页是板端步骤。
 
-仅接收时跳过本页。手机演示需要你自己的实验 USIM 和发卡方提供的配套参数。下面的步骤只配置 S31，不会改写 SIM 卡。板上的 NVS **未加密**，请妥善保管板子、配置文件和串口日志。
+手机演示需要你自己的实验 USIM 和发卡方提供的配套参数。下面的步骤只配置 S31，不会改写 SIM 卡。板上的 NVS **未加密**，请妥善保管板子、配置文件和串口日志。
 
 ## 写入前检查
 
-- 在空白专用实验板上先安装[仅接收固件及分区表](getting-started.zh-CN.md)，保持发射关闭。操作串口前退出串口监视器。
+- 在专用空白实验板上安装[完整固件和分区表](getting-started.zh-CN.md)。退出串口监视器，保持屏蔽环境闭合和参考通路隔离。USB 复位可能自动触发发射。
 - 手机需要支持 LTE TDD B41。固定配置使用 PLMN `00101`、15 位 IMSI、Milenage、AMF `8000`、EEA2/EIA2 和 IPv4 APN `babylte`。
 - 从测试卡资料中取得 16 字节 K、16 字节 **OPc** 和下一个未使用的序列号。OP 与 OPc 是不同参数。仓库不提供示例密钥。
 - **以下镜像仅用于首次配置。** 写入会替换整个 NVS 分区，包括原有的用户序列号和频偏缓存。日常更新固件应保留 NVS，不要写回旧序列号。固件尚未实现 AUTS 重同步。
 
 ## 离线生成 NVS 镜像
 
-在已加载 ESP-IDF 的终端中，进入仓库外的空白私有目录。自动生成和手工填写二选一。密钥不要出现在命令参数、终端历史或截图中。
+在烧写指南的 Python 环境或 ESP-IDF 终端中，进入仓库外的空白私有目录。自动生成和手工填写二选一。密钥不要出现在命令参数、终端历史或截图中。
 
 ### 方法一 · 让 Python 排好字节
 
@@ -66,7 +66,7 @@ sqn,data,u64,<NEXT_SQN_DECIMAL>
 
 ## 生成分区镜像
 
-在私有目录中使用 ESP-IDF 自带的生成工具。
+在私有目录中运行已安装的 NVS 生成工具。
 
 ```sh
 umask 077
@@ -76,18 +76,10 @@ test "$(wc -c < subscriber.bin)" -eq 24576
 
 ## 首次写入空白实验板
 
-确认实际串口。先读取板子的分区信息，只有当 NVS 偏移和长度与[仓库分区表](../partitions.csv)一致，输出为 `0x9000 0x6000`，且没有需要保留的 NVS 数据时才继续。
+**仅适用于刚装好[本项目分区表](../partitions.csv)的专用空白实验板。** 此命令会覆盖 0x9000 起的整个 24 KiB NVS 分区。日常升级请勿执行。请替换实际 USB 串口，复位期间保持屏蔽箱闭合。如不确定分区布局或是否有需保留的数据，请勿继续。
 
 ```sh
-PORT=/dev/ttyACM0
-TOOL="$IDF_PATH/components/partition_table/parttool.py"
-python "$TOOL" --port "$PORT" get_partition_info --partition-name nvs
-```
-
-以下命令会擦除并替换 **NVS 全部内容**，只在空白实验板首次配置时执行一次。
-
-```sh
-python "$TOOL" --port "$PORT" write_partition --partition-name nvs --input subscriber.bin
+python -m esptool --chip esp32s31 --port /dev/ttyACM0 --no-stub write-flash 0x9000 subscriber.bin
 ```
 
 回到[屏蔽实验步骤](getting-started.zh-CN.md)。`EPS vectors=8` 表示板端已生成鉴权数据。最后一条 `EPS` 中出现 `registered=1` 才表示完成了一次注册。鉴权失败时，先核对发卡方配置与序列号状态。请勿公开配置文件或 Flash 备份。
