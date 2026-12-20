@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="655" viewBox="0 0 1200 655" role="img" aria-labelledby="title description" xml:lang="zh-CN" font-family="DejaVu Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif">
+<title id="title">ChipCell 整机架构</title>
+<desc id="description">手机通过 LTE 分时收发。CPU1 控制射频时序，CPU0 解码上行并准备下行。lwIP 提供本地网页或以太网转发。</desc>
+<rect x="0" y="0" width="1200" height="655" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<g id="heading" transform="translate(0 0)">
+<rect x="0" y="0" width="1200" height="83" rx="0" fill="#122942" stroke="none" stroke-width="1.5"/>
+<path d="M37 20 v-5 M37 62 v5 M29 28 h-5 M72 28 h5" fill="none" stroke="#80d3ee" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M46 20 v-5 M46 62 v5 M29 37 h-5 M72 37 h5" fill="none" stroke="#80d3ee" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M55 20 v-5 M55 62 v5 M29 46 h-5 M72 46 h5" fill="none" stroke="#80d3ee" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M64 20 v-5 M64 62 v5 M29 55 h-5 M72 55 h5" fill="none" stroke="#80d3ee" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="30" y="21" width="41" height="41" rx="6" fill="#122942" stroke="#80d3ee" stroke-width="2.5"/>
+<path d="M37 43 h5 l4 -11 7 19 5 -12 3 4 h4" fill="none" stroke="#8af3d1" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="96" y="53" font-size="30" fill="#ffffff" font-weight="700" text-anchor="start">ChipCell   /   一颗 ESP32-S31 上的 LTE 小区</text>
+<text x="1171" y="51" font-size="19" fill="#c7e6f6" font-weight="700" text-anchor="end">B41   · 2500 MHz   · 5 MHz   · 25 RB</text>
+</g>
+<rect x="252" y="106" width="926" height="369" rx="18" fill="#eaf0f6" stroke="#b8cbdb" stroke-width="2"/>
+<g id="handset" transform="translate(-14 0)">
+<rect x="34" y="166" width="130" height="231" rx="23" fill="#122942" stroke="none" stroke-width="1.5"/>
+<rect x="41" y="174" width="116" height="213" rx="16" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<rect x="80" y="180" width="38" height="8" rx="4" fill="#122942" stroke="none" stroke-width="1.5"/>
+<rect x="56" y="209" width="4" height="4" rx="1" fill="#007665" stroke="none" stroke-width="1.5"/>
+<rect x="62" y="205" width="4" height="8" rx="1" fill="#007665" stroke="none" stroke-width="1.5"/>
+<rect x="68" y="201" width="4" height="12" rx="1" fill="#007665" stroke="none" stroke-width="1.5"/>
+<rect x="74" y="197" width="4" height="16" rx="1" fill="#007665" stroke="none" stroke-width="1.5"/>
+<text x="110" y="212" font-size="15" fill="#007665" font-weight="700" text-anchor="start">LTE</text>
+<rect x="47" y="226" width="104" height="25" rx="5" fill="#e9f4ff" stroke="none" stroke-width="1.5"/>
+<text x="99" y="244" font-size="16" fill="#006baf" font-weight="700" text-anchor="middle">172.16.0.1</text>
+<path d="M59,283.0 61,286.71 63,290.05 65,292.71 67,294.41 69,295.0 71,294.41 73,292.71 75,290.05 77,286.71 79,283.0 81,279.29 83,275.95 85,273.29 87,271.59 89,271.0 91,271.59 93,273.29 95,275.95 97,279.29 99,283.0 101,286.71 103,290.05 105,292.71 107,294.41 109,295.0 111,294.41 113,292.71 115,290.05 117,286.71 119,283.0 121,279.29 123,275.95 125,273.29 127,271.59 129,271.0 131,271.59 133,273.29 135,275.95 137,279.29 139,283.0" fill="none" stroke="#006baf" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="99" y="326" font-size="20" fill="#102c45" font-weight="700" text-anchor="middle">ChipCell</text>
+<rect x="71" y="376" width="56" height="4" rx="2" fill="#122942" stroke="none" stroke-width="1.5"/>
+<text x="99" y="427" font-size="19" fill="#102c45" font-weight="700" text-anchor="middle">测试手机</text>
+<text x="99" y="453" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">172.16.0.2</text>
+<path d="M164 225 H281" fill="none" stroke="#007665" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M280 219 l10 6 -10 6 Z" fill="#007665" stroke="#007665" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="217" y="208" font-size="18" fill="#007665" font-weight="700" text-anchor="middle">上行</text>
+<path d="M211 274.08 q-6.88 5.92 0 11.84" fill="none" stroke="#415c72" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M227 274.08 q6.88 5.92 0 11.84" fill="none" stroke="#415c72" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M203 268.16 q-13.76 11.84 0 23.68" fill="none" stroke="#415c72" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M235 268.16 q13.76 11.84 0 23.68" fill="none" stroke="#415c72" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M195 262.24 q-20.64 17.759999999999998 0 35.519999999999996" fill="none" stroke="#415c72" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M243 262.24 q20.64 17.759999999999998 0 35.519999999999996" fill="none" stroke="#415c72" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="219" cy="280" r="4" fill="#415c72"/>
+<path d="M291 342 H174" fill="none" stroke="#006baf" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M175 336 l-10 6 10 6 Z" fill="#006baf" stroke="#006baf" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="219" y="370" font-size="16" fill="#006baf" font-weight="700" text-anchor="middle">下行</text>
+</g>
+<g id="esp32-s31" transform="translate(0 0)">
+<text x="276" y="143" font-size="22" fill="#102c45" font-weight="700" text-anchor="start">ESP32-S31</text>
+<text x="1152" y="143" font-size="18" fill="#415c72" font-weight="700" text-anchor="end">单用户实验小区   /   PLMN 00101</text>
+<rect x="276" y="162" width="241" height="231" rx="10" fill="#ffffff" stroke="#c9d8e4" stroke-width="1.5"/>
+<text x="291" y="190" font-size="19" fill="#102c45" font-weight="700" text-anchor="start">CPU1</text>
+<text x="503" y="190" font-size="17" fill="#415c72" font-weight="700" text-anchor="end">射频时序</text>
+<rect x="277" y="203" width="239" height="79" rx="0" fill="#e0f6f0" stroke="none" stroke-width="1.5"/>
+<rect x="277" y="289" width="239" height="93" rx="0" fill="#e9f4ff" stroke="none" stroke-width="1.5"/>
+<text x="396.5" y="234" font-size="20" fill="#007665" font-weight="700" text-anchor="middle">采集 IQ</text>
+<text x="396.5" y="260" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">ADC → 射频 B 区</text>
+<text x="396.5" y="329" font-size="20" fill="#006baf" font-weight="700" text-anchor="middle">播放 IQ</text>
+<text x="396.5" y="355" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">射频 A / B 区 → TX</text>
+<rect x="572" y="162" width="250" height="231" rx="10" fill="#ffffff" stroke="#c9d8e4" stroke-width="1.5"/>
+<text x="587" y="190" font-size="19" fill="#102c45" font-weight="700" text-anchor="start">CPU0</text>
+<text x="808" y="190" font-size="17" fill="#415c72" font-weight="700" text-anchor="end">基带处理</text>
+<rect x="573" y="203" width="248" height="79" rx="0" fill="#e0f6f0" stroke="none" stroke-width="1.5"/>
+<rect x="573" y="289" width="248" height="93" rx="0" fill="#e9f4ff" stroke="none" stroke-width="1.5"/>
+<text x="697.0" y="234" font-size="20" fill="#007665" font-weight="700" text-anchor="middle">解码上行</text>
+<text x="697.0" y="260" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">PRACH  ·  PUSCH</text>
+<text x="697.0" y="329" font-size="20" fill="#006baf" font-weight="700" text-anchor="middle">生成下行</text>
+<text x="697.0" y="355" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">PBCH  ·  PDSCH</text>
+<path d="M518 225 H562" fill="none" stroke="#007665" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M561 219 l10 6 -10 6 Z" fill="#007665" stroke="#007665" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M571 342 H527" fill="none" stroke="#006baf" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M528 336 l-10 6 10 6 Z" fill="#006baf" stroke="#006baf" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M823 225 H867" fill="none" stroke="#007665" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M866 219 l10 6 -10 6 Z" fill="#007665" stroke="#007665" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M876 342 H832" fill="none" stroke="#006baf" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M833 336 l-10 6 10 6 Z" fill="#006baf" stroke="#006baf" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="877" y="162" width="276" height="231" rx="10" fill="#ffffff" stroke="#c9d8e4" stroke-width="1.5"/>
+<text x="1015" y="190" font-size="19" fill="#102c45" font-weight="700" text-anchor="middle">MAC  ·  RLC  ·  PDCP</text>
+<path d="M890 202 H1140" fill="none" stroke="#c9d8e4" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1015" y="229" font-size="19" fill="#102c45" font-weight="700" text-anchor="middle">接入与注册</text>
+<text x="1015" y="253" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">RRC  ·  NAS  ·  EPS</text>
+<path d="M890 269 H1140" fill="none" stroke="#c9d8e4" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1015" y="296" font-size="19" fill="#102c45" font-weight="700" text-anchor="middle">DRB1  →  lwIP</text>
+<text x="1015" y="326" font-size="19" fill="#007665" font-weight="700" text-anchor="middle">本地 HTTP 网页（默认）</text>
+<text x="1015" y="351" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">或以太网 NAPT 转发</text>
+<text x="1015" y="374" font-size="16" fill="#415c72" font-weight="400" text-anchor="middle">编译时二选一</text>
+<text x="278" y="428" font-size="18" fill="#102c45" font-weight="700" text-anchor="start">Flash   /   固定 IQ 波形页与编码掩码</text>
+<text x="278" y="454" font-size="17" fill="#415c72" font-weight="400" text-anchor="start">PSRAM   /   波形缓存与数据包队列</text>
+<text x="1015" y="429" font-size="18" fill="#102c45" font-weight="700" text-anchor="middle">NVS   /   签约参数</text>
+<text x="1015" y="454" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">可选校频缓存</text>
+</g>
+<g id="tdd-config-1" transform="translate(0 0)">
+<text x="29" y="514" font-size="21" fill="#102c45" font-weight="700" text-anchor="start">10 ms 无线帧   /   TDD 配置 1</text>
+<text x="1169" y="514" font-size="18" fill="#415c72" font-weight="700" text-anchor="end">D  下行   · S  特殊子帧   · U  上行</text>
+<rect x="30" y="535" width="107" height="54" rx="6" fill="#006baf" stroke="none" stroke-width="1.5"/>
+<text x="83" y="569" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">0   D</text>
+<rect x="144" y="535" width="107" height="54" rx="6" fill="#8b5105" stroke="none" stroke-width="1.5"/>
+<text x="197" y="569" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">1   S</text>
+<rect x="258" y="535" width="107" height="54" rx="6" fill="#007665" stroke="none" stroke-width="1.5"/>
+<text x="311" y="569" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">2   U</text>
+<rect x="372" y="535" width="107" height="54" rx="6" fill="#007665" stroke="none" stroke-width="1.5"/>
+<text x="425" y="569" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">3   U</text>
+<rect x="486" y="535" width="107" height="54" rx="6" fill="#006baf" stroke="none" stroke-width="1.5"/>
+<text x="539" y="569" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">4   D</text>
+<rect x="600" y="535" width="107" height="54" rx="6" fill="#006baf" stroke="none" stroke-width="1.5"/>
+<text x="653" y="569" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">5   D</text>
+<rect x="714" y="535" width="107" height="54" rx="6" fill="#8b5105" stroke="none" stroke-width="1.5"/>
+<text x="767" y="569" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">6   S</text>
+<rect x="828" y="535" width="107" height="54" rx="6" fill="#007665" stroke="none" stroke-width="1.5"/>
+<text x="881" y="569" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">7   U</text>
+<rect x="942" y="535" width="107" height="54" rx="6" fill="#007665" stroke="none" stroke-width="1.5"/>
+<text x="995" y="569" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">8   U</text>
+<rect x="1056" y="535" width="107" height="54" rx="6" fill="#006baf" stroke="none" stroke-width="1.5"/>
+<text x="1109" y="569" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">9   D</text>
+<path d="M30 600 v9 h194 m175 0 h194 v-9" fill="none" stroke="#8aa5bb" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="311" y="617" font-size="18" fill="#415c72" font-weight="700" text-anchor="middle">5 ms 半帧</text>
+<path d="M600 600 v9 h194 m175 0 h194 v-9" fill="none" stroke="#8aa5bb" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="881" y="617" font-size="18" fill="#415c72" font-weight="700" text-anchor="middle">5 ms 半帧</text>
+</g>
+</svg>

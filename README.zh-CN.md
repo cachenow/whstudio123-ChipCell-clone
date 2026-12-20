@@ -16,6 +16,10 @@
 
 **默认关闭发射。** 发射版仅限获准且射频隔离的实验环境。复位可能自动开始发射，打开屏蔽箱前请先断电。
 
+[![手机通过 LTE 访问同一颗 ESP32-S31 上的网页。CPU1 控制射频时序，CPU0 处理基带，lwIP 提供网页。底部为十个 TDD 子帧。](docs/figures/architecture.zh-CN.svg)](docs/figures/architecture.zh-CN.svg)
+
+[查看射频链路详图](docs/architecture.zh-CN.md)，从开机校频、下行插值和定时发射，一直看到上行频偏跟踪。
+
 ## 从手头的设备开始
 
 | 我有什么 | 第一步做什么 |

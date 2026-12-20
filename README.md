@@ -16,6 +16,10 @@ The radio, LTE processing and web server run on the board. The local demo needs 
 
 **TX is off by default.** Use a transmit build only in an authorized, RF-isolated lab. Resetting the board can start transmission. Disconnect power before opening the enclosure.
 
+[![One ESP32-S31 serves a phone over LTE. CPU1 handles radio timing, CPU0 processes the baseband and lwIP serves the page. The strip shows the ten TDD subframes.](docs/figures/architecture.svg)](docs/figures/architecture.svg)
+
+[Follow the radio signal paths](docs/architecture.md) from start-up calibration through interpolation and timed playback to uplink frequency tracking.
+
 ## Start with what you have
 
 | I have… | What to do first |
