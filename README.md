@@ -2,9 +2,11 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-**This ESP32 serves a web page over LTE. It’s also the base station.**
+**How small can an LTE base station be if all you want is for one phone to load one web page?**
 
-With Wi-Fi and Ethernet disabled, a vivo S17t registered on an ESP32-S31 and fetched [166 bytes of HTML](docs/results.md) from `http://172.16.0.1/`. The S31 generated the radio signal, authenticated the test SIM and answered the HTTP request. The entire page fits in two lines.
+**We fit it on a single ESP32-S31.** The same chip transmits the LTE signal, authenticates the test SIM and serves the page.
+
+With Wi-Fi and Ethernet disabled, a vivo S17t registered on the cell and fetched [166 bytes of HTML](docs/results.md) from `http://172.16.0.1/`. The entire page fits in two lines.
 
 > **Welcome to ChipCell.**
 >
