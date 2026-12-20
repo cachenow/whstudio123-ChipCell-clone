@@ -70,4 +70,13 @@ menu "ChipCell"
             Enable DRB1 after protected registration. Reserve 172.16.0.0/30
             for LTE. Use a dedicated isolated Ethernet uplink with DHCP.
             This does not enable RF transmission.
+
+    config CHIPCELL_ECHO_PROBE
+        bool "Send local downlink echo probes during a shielded attach test"
+        depends on CHIPCELL_IP && CHIPCELL_UL_TRACE && CHIPCELL_SHIELDED_TX
+        default n
+        help
+            Send a 28-byte ICMP request to the attached UE from the local
+            gateway every five seconds, at most twelve times per session.
+            No external target or Ethernet link is required.
 endmenu

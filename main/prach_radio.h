@@ -38,11 +38,11 @@ static bool IRAM_ATTR adc_window(unsigned when, bool rf, unsigned words, unsigne
         REG_WRITE(RA_CTRL, ctrl | BIT(18));
         REG_WRITE(RA_CTRL, ctrl);
     }
-    while ((int32_t)(esp_cpu_get_cycle_count() - when) < 0) {
-    }
+    unsigned mask = trigger_enter(when);
     unsigned start = esp_cpu_get_cycle_count();
     unsigned lag = start - when;
     if (lag > S31_CPU_US(2)) {
+        trigger_leave(mask);
         ra.lag_max = lag;
         if (rf)
             REG_WRITE(BANK, 0);
@@ -53,6 +53,7 @@ static bool IRAM_ATTR adc_window(unsigned when, bool rf, unsigned words, unsigne
         REG_WRITE(RA_CTRL, ctrl | BIT(31));
         REG_SET_BIT(RA_CTRL, BIT(19));
         REG_CLR_BIT(RA_CTRL, BIT(19));
+        trigger_leave(mask);
         do {
             count = REG_READ(RA_MODE) & 0x1ffffu;
         } while (count < words && esp_cpu_get_cycle_count() - start < timeout);
@@ -60,6 +61,7 @@ static bool IRAM_ATTR adc_window(unsigned when, bool rf, unsigned words, unsigne
         REG_WRITE(BANK, 0);
         __asm__ volatile("fence" ::: "memory");
     } else {
+        trigger_leave(mask);
         while (esp_cpu_get_cycle_count() - start < timeout) {
         }
         count = words;
@@ -73,6 +75,10 @@ static bool IRAM_ATTR adc_window(unsigned when, bool rf, unsigned words, unsigne
     return count >= words && count < cap && elapsed + S31_CPU_US(6) >= S31_CPU_NATIVE(words) &&
            elapsed < timeout + S31_CPU_US(5);
 }
+
+#ifdef CONFIG_CHIPCELL_ECHO_PROBE
+#include "ack_monitor.h"
+#endif
 
 static bool listen_sf3(playback *p, const chipcell_rf_profile_t *profile, unsigned h, unsigned at, bool rf,
                        const char **reason)
@@ -162,7 +168,11 @@ static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
     // access, phase 15 to SIB2. Never overwrite a response or retry.
     if (ra.refresh && !ra.msg3_due && !ra.pending && !ra.ul_due &&
         rar_opportunity(h) && grant_half(h) == h && h + 5 < halves) {
-        return SF7_SR;
+        // One UE. At 10 ms between SRs with dsr-TransMax=n8 a
+        // missed burst must not create a gap longer than 80 ms.
+        ra.session_blocks = 0;
+        ra.direct++;
+        return SF7_GRANT;
     }
 #endif
     // Sample alternate SR occasions, never the SIB2 staging window.
@@ -421,6 +431,15 @@ static bool ra_finish(bool rf)
            ra.lag_max, ra.restore_max, ra.detect_max);
 #ifdef CONFIG_CHIPCELL_RAR
     trace_dump();
+#ifdef CONFIG_CHIPCELL_ECHO_PROBE
+    for (unsigned i = 0; i < ack_count; i++)
+        printf("SF8_SAMPLE h=%u group=%u score=%d power=%u\n", ack_samples[i].h, ack_samples[i].type,
+               ack_samples[i].score, ack_samples[i].power);
+    for (unsigned i = 0; i < 3; i++)
+        printf("SF8 group=%u samples=%u ack=%u nack=%u peak=%u power=%u\n", i, monitor[i].n,
+               monitor[i].yes, monitor[i].no, monitor[i].peak,
+               monitor[i].n ? monitor[i].power / monitor[i].n : 0);
+#endif
     printf("EPS begin=%u auth=%u nas=%u as=%u reconfigured=%u registered=%u rejected=%u blocks=%u "
            "max_cycles=%u\n",
            cell.attempts, cell.auth, cell.nas_ok, cell.as_ok, cell.recfg, cell.registered, cell.rejected,

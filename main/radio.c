@@ -20,7 +20,24 @@
 #define BANK HP_SYSTEM_TCM_DATA_DUMP_CTRL_REG
 extern void phy_pbus_force_test(unsigned, unsigned, unsigned);
 
+// Protect only the final few microseconds and trigger writes. Never
+// mask interrupts during playback, capture, decoding or channel changes.
+static inline unsigned IRAM_ATTR trigger_enter(unsigned when)
+{
+    while ((int32_t)(esp_cpu_get_cycle_count() - (when - S31_CPU_US(6))) < 0) {
+    }
+    unsigned mask = portSET_INTERRUPT_MASK_FROM_ISR();
+    while ((int32_t)(esp_cpu_get_cycle_count() - when) < 0) {
+    }
+    return mask;
+}
+static inline void IRAM_ATTR trigger_leave(unsigned mask)
+{
+    portCLEAR_INTERRUPT_MASK_FROM_ISR(mask);
+}
+
 // Only a paired SF9 -> SF0 handoff keeps the TX gate active between banks.
+static int gate_error, play_error;
 enum gate_mode { GATE_NORMAL, GATE_HOLD, GATE_RESUME };
 static bool IRAM_ATTR play(uint32_t when, unsigned mask, unsigned points, bool rf, unsigned *peak,
                            enum gate_mode gate)
@@ -28,16 +45,20 @@ static bool IRAM_ATTR play(uint32_t when, unsigned mask, unsigned points, bool r
     // Gate the calibrated transmitter only for finite windows. The setup
     // lead comes from the older TDD probe. All targets use the original epoch.
     if (rf && gate != GATE_RESUME) {
-        while ((int32_t)(esp_cpu_get_cycle_count() - (when - S31_CPU_US(32))) < 0) {
-        }
-        if ((int32_t)(esp_cpu_get_cycle_count() - (when - S31_CPU_US(20))) > 0)
+        unsigned gate_mask = trigger_enter(when - S31_CPU_US(32));
+        int late = (int32_t)(esp_cpu_get_cycle_count() - (when - S31_CPU_US(20)));
+        if (late > 0) {
+            gate_error = late;
+            trigger_leave(gate_mask);
             return false;
+        }
         REG_WRITE(0x20100890, (REG_READ(0x20100890) & ~0xf00u) | 0xe00u);
+        trigger_leave(gate_mask);
     }
-    while ((int32_t)(esp_cpu_get_cycle_count() - when) < 0) {
-    }
+    unsigned mask_level = trigger_enter(when);
     unsigned lag = esp_cpu_get_cycle_count() - when;
     if (lag > S31_CPU_US(2)) {
+        trigger_leave(mask_level);
         *peak = lag;
         return false;
     }
@@ -46,6 +67,7 @@ static bool IRAM_ATTR play(uint32_t when, unsigned mask, unsigned points, bool r
         REG_WRITE(PLAY, points | BIT(31)); // one shot, loop disabled
     }
     lag = esp_cpu_get_cycle_count() - when;
+    trigger_leave(mask_level);
     if (lag > *peak)
         *peak = lag;
     if (lag > S31_CPU_US(2))
@@ -55,8 +77,10 @@ static bool IRAM_ATTR play(uint32_t when, unsigned mask, unsigned points, bool r
         elapsed = esp_cpu_get_cycle_count() - when;
         if (rf ? (REG_READ(PLAY) & BIT(18)) != 0 : elapsed >= S31_CPU_NATIVE(points))
             break;
-        if (elapsed > S31_CPU_NATIVE(points) + S31_CPU_US(20))
+        if (elapsed > S31_CPU_NATIVE(points) + S31_CPU_US(20)) {
+            play_error = elapsed - S31_CPU_NATIVE(points);
             return false;
+        }
     }
     if (rf) {
         REG_WRITE(PLAY, 0);
@@ -64,8 +88,12 @@ static bool IRAM_ATTR play(uint32_t when, unsigned mask, unsigned points, bool r
         if (gate != GATE_HOLD)
             REG_WRITE(0x20100890, (REG_READ(0x20100890) & ~0xc00u) | 0x800u);
     }
-    return elapsed + S31_CPU_US(3) >= S31_CPU_NATIVE(points) &&
-           elapsed <= S31_CPU_NATIVE(points) + S31_CPU_US(20);
+    int error = (int32_t)(elapsed - S31_CPU_NATIVE(points));
+    if (error < -(int)S31_CPU_US(3) || error > (int)S31_CPU_US(20)) {
+        play_error = error;
+        return false;
+    }
+    return true;
 }
 
 static void select_tx(const chipcell_rf_profile_t *profile)
@@ -295,6 +323,15 @@ bool replay(bool rf, unsigned halves)
                 }
                 feedback = ra.msg3_captures + ra.ul_captures != captures && h + 1 < halves;
             }
+#ifdef CONFIG_CHIPCELL_ECHO_PROBE
+            if (rf && h == ack_due && h && (kind == SF7_NONE || kind == SF7_GRANT)) {
+                reason = "sf8_adc";
+                if (!measure_sf8(&p, &profile, at)) {
+                    ok = false;
+                    break;
+                }
+            }
+#endif
             if (refresh || data) {
                 ra.setup_guard = h + 1;
                 if (dcch_stage(&p, &capture.rar, !ra.dl_ndi, at + S31_CPU_US(3788))) {
@@ -393,6 +430,12 @@ bool replay(bool rf, unsigned halves)
             }
 #ifdef CONFIG_CHIPCELL_PRACH
 #ifdef CONFIG_CHIPCELL_RAR
+#ifdef CONFIG_CHIPCELL_ECHO_PROBE
+            if (rf && h % 4 == 2 && tail_points == RAR_POINTS) {
+                ack_due = h + 1;
+                ack_class = data ? 2 : refresh ? 1 : 0;
+            }
+#endif
             if (feedback)
                 feedback_after_sf9(&p, h, kind == SF7_UL, halves);
 #ifdef CONFIG_CHIPCELL_IP
@@ -455,6 +498,8 @@ bool replay(bool rf, unsigned halves)
         ok = false;
     }
 #endif
+    if (!ok)
+        printf("PLAY_FAIL gate_late_cycles=%d length_error_cycles=%d\n", gate_error, play_error);
     printf("MEM worker_stack_min=%u scheduler_stack_min=%u heap_free=%u heap_min=%u\n",
            (unsigned)uxTaskGetStackHighWaterMark(renderer), (unsigned)uxTaskGetStackHighWaterMark(NULL),
            (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size());

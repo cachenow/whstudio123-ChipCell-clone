@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "bearer.h"
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
 #include "eps.h"
 #include "eps_crypto.h"
 #include "gateway.h"
@@ -66,6 +69,11 @@ static bool ipv4(const uint8_t *p, unsigned n, bool down)
         return n >= 40 && p[32] >= 0x50 && 20u + (p[32] >> 4) * 4u <= n;
     if (p[9] == 17)
         return n >= 28 && p[24] * 256u + p[25] == n - 20;
+#ifdef CONFIG_CHIPCELL_ECHO_PROBE
+    if (!down && n == 28 && p[9] == 1 && !memcmp(p + 16, "\xac\x10\0\1\0\0", 6) &&
+        p[24] == 0x43 && p[25] == 0x43)
+        return true;
+#endif
     return p[9] == 1 && n >= 28 && (down || (p[20] == 8 && !p[21]));
 }
 
