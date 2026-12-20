@@ -1,4 +1,4 @@
-// Fixed 25-RB TDD broadcast data. Layout and provenance are in README.md.
+// Fixed 25-RB TDD broadcast data. See docs/architecture.md and NOTICE.md.
 static const int8_t mib_samples[1150976] __attribute__((aligned(16)))={
 0,0,0,0,0,0,0,0,0,0,0,0,-11,-15,-23,8,
 9,0,24,-23,-1,-14,-7,28,13,46,6,8,-12,-40,5,-41,
