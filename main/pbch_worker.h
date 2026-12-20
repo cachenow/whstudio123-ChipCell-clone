@@ -62,6 +62,7 @@ typedef struct {
     unsigned ta_ready, ta_skip;
 #ifdef CONFIG_CHIPCELL_IP
     unsigned run_end, chain_at, chained, chain_max;
+    unsigned first_crc, first_seen, with_ul, render_data_max;
     unsigned data_due, data_ready, data_played, data_deferred;
     unsigned last_ul_ok, reacquire_windows, reacquire_cycles;
     bool reacquire;
@@ -140,6 +141,10 @@ static void process_ul(unsigned half)
     ra.ul_crc += r.crc_ok;
 #ifdef CONFIG_CHIPCELL_IP
     if (cell.ctx.stage == EPS_REGISTERED) {
+        if (!round) {
+            ra.first_seen++;
+            ra.first_crc += r.crc_ok;
+        }
         first_ul m;
         bool more = r.crc_ok && parse_block(r.mac, 26, &m) && drb_receive(&m, r.mac, 26);
         __atomic_store_n(&ra.feedback, (half << 3) | (more ? 2u : 0u) | r.crc_ok, __ATOMIC_RELEASE);

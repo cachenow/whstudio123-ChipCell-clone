@@ -169,18 +169,6 @@ static inline iq table(const int16_t *t, int n) { return (iq){t[2 * n], t[2 * n 
 #define W scratch.ul
 static void HOT demodulate(const msg3_window *in, int hz)
 {
-    // Estimate the receiver DC term before the half-subcarrier shift.
-    // Accumulate over all symbols instead of suppressing the same UL RE
-    // in every symbol. The same estimate applies to both slots.
-    int si = 0, sq = 0;
-    for (int l = 0; l < MSG3_SYMBOLS; l++)
-        for (int k = 0; k < 128; k++) {
-            uint32_t v = in->iq[l][k];
-            si += (int16_t)v;
-            sq += (int16_t)(v >> 16);
-        }
-    const float di = si * (1.f / (128 * MSG3_SYMBOLS));
-    const float dq = sq * (1.f / (128 * MSG3_SYMBOLS));
     iq delta = unit(-TAU * (hz + 7500) / 1920000);
     iq symbol_step = unit(-TAU * hz * 137 / 1920000);
     iq phase = {1, 0};
@@ -188,6 +176,15 @@ static void HOT demodulate(const msg3_window *in, int hz)
         // The UE's half-subcarrier shift restarts at each useful symbol.
         if (l == 7)
             phase = unit(-TAU * hz * 960 / 1920000);
+        // Reject per-symbol DC before the half-tone shift. Each estimate
+        // spans exactly one FFT, keeping a transient local to that symbol.
+        int si = 0, sq = 0;
+        for (unsigned k = 0; k < 128; k++) {
+            uint32_t v = in->iq[l][k];
+            si += (int16_t)v;
+            sq += (int16_t)(v >> 16);
+        }
+        float di = si * (1.f / 128), dq = sq * (1.f / 128);
         iq rot = phase;
         phase = mul(phase, symbol_step);
         for (int k = 0; k < 128; k++) {

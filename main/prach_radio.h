@@ -503,6 +503,7 @@ static bool ra_finish(bool rf)
 #ifdef CONFIG_CHIPCELL_IP
     printf("REACQUIRE cycles=%u windows=%u last_ul_ok=%u\n", ra.reacquire_cycles,
            ra.reacquire_windows, ra.last_ul_ok);
+    printf("DATA_UL first_crc=%u first_seen=%u\n", ra.first_crc, ra.first_seen);
     printf("UL_CHAIN grants=%u commit_max_cycles=%u\n", ra.chained, ra.chain_max);
     printf("RX_TRACK peak_hz=%u final_hz=%d\n", ra.rx_peak, ra.rx_trim);
     printf("DRB up=%u down=%u tx_blocks=%u deferred=%u bytes_up=%u bytes_down=%u gaps=%u dup=%u invalid=%u drops=%u\n",
