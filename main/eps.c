@@ -242,12 +242,12 @@ bool eps_begin(eps_context *c, const uint8_t id[8], eps_vector *once, const uint
 static bool send_nas(eps_context *c, eps_packet *out)
 {
     bool accept = c->stage == EPS_RECONFIG;
-    uint8_t nas[72] = {accept ? 0x27 : 0x37, 0, 0, 0, 0, accept, 7, 0x5d, 0x22, 0, c->len};
+    uint8_t nas[84] = {accept ? 0x27 : 0x37, 0, 0, 0, 0, accept, 7, 0x5d, 0x22, 0, c->len};
     unsigned n = 11 + c->len;
     if (!accept)
         memcpy(nas + 11, c->caps, c->len);
     else {
-        // EPS only, T3412=30 min, one TAI, default bearer/QCI9, fixed IPv4.
+        // Single test subscriber, T3412=30 min, one TAI, default bearer/QCI9, fixed IPv4.
         const uint8_t body[] = {7,   0x42, 1,    0x3e,   6,    0, 0, 0xf1, 0x10, 0,   1,
                                 0,   20,   0x52, c->pti, 0xc1, 1, 9, 8,    7,    'b', 'a',
                                 'b', 'y',  'l',  't',    'e',  5, 1, 172,  16,   0,   2};
@@ -277,8 +277,14 @@ static bool send_nas(eps_context *c, eps_packet *out)
         nas[n] &= 0x7f;
         n += 4;
         if (c->combined) {
-            nas[n++] = 0x53;
-            nas[n++] = 18; // CS domain not available
+            // Match srsEPC's combined lab registration. Use LAC=TAC
+            // and the same temporary identity in both domains.
+            nas[8] = 2;
+            const uint8_t location[] = {0x13, 0, 0xf1, 0x10, 0, 1, 0x23, 5, 0xf4};
+            memcpy(nas + n, location, sizeof location);
+            n += sizeof location;
+            memcpy(nas + n, nas + n - sizeof location - 4, 4);
+            n += 4;
         }
         if (!cipher(c->keys.enc, 1, 0, true, nas + 6, n - 6))
             return false;
