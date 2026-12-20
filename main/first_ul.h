@@ -3,20 +3,20 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// TS 36.321 6.1.2, 6.1.3.1 and 6.2.1. One 56-bit UL-SCH block,
+// TS 36.321 6.1.2, 6.1.3.1 and 6.2.1. One fixed-size UL-SCH block,
 // on SRB1, SRB2 or DRB1. Consume CEs before an optional SDU.
 // Only metadata survives the call. Never log or retain subscriber data.
 typedef struct {
     unsigned bsr, group, index, sdu_bytes, offset, lcid, first_amd, drb_bsr;
 } first_ul;
 
-static inline bool first_ul_parse(const uint8_t mac[7], first_ul *out)
+static inline bool parse_block(const uint8_t *mac, unsigned size, first_ul *out)
 {
     unsigned lcid = 0;
     unsigned hdr = 0, ce = 0, bsr_at = 0, bsr_size = 0, len = 0;
     bool sdu = false, phr = false;
     for (;;) {
-        if (hdr + ce >= 7)
+        if (hdr + ce >= size)
             return false;
         unsigned h = mac[hdr++], id = h & 31;
         bool more = h & 32;
@@ -29,7 +29,7 @@ static inline bool first_ul_parse(const uint8_t mac[7], first_ul *out)
             sdu = true;
             lcid = id;
             if (more) {
-                if (hdr >= 7 || !mac[hdr] || mac[hdr] > 7)
+                if (hdr >= size || !mac[hdr] || mac[hdr] > size)
                     return false;
                 len = mac[hdr++];
             }
@@ -43,11 +43,11 @@ static inline bool first_ul_parse(const uint8_t mac[7], first_ul *out)
         } else
             return false;
         if (!more) {
-            if (hdr + ce > 7)
+            if (hdr + ce > size)
                 return false;
             if (sdu && !len)
-                len = 7 - hdr - ce;
-            if (hdr + ce + len > 7 || (id != 31 && hdr + ce + len != 7))
+                len = size - hdr - ce;
+            if (hdr + ce + len > size || (id != 31 && hdr + ce + len != size))
                 return false;
             break;
         }
@@ -75,4 +75,9 @@ static inline bool first_ul_parse(const uint8_t mac[7], first_ul *out)
     }
     *out = parsed;
     return true;
+}
+
+static inline bool first_ul_parse(const uint8_t mac[7], first_ul *out)
+{
+    return parse_block(mac, 7, out);
 }

@@ -11,12 +11,18 @@ typedef struct {
 typedef union {
     iq prach[1024];
     struct {
-        iq input[128], bins[128], grid[13][36], tmp[36];
-        float llr[252];
+        iq grid[13][36];
+        union {
+            struct { iq input[128], bins[128]; };
+            struct {
+                iq tmp[36];
+                float llr[708];
+            };
+        };
     } ul;
     struct {
-        path alpha[84];
-        int16_t ext[80], sys[83], par[83];
+        path alpha[236];
+        int16_t ext[232], sys[235], par[235];
     } t;
 } rx_scratch;
 _Static_assert(sizeof(rx_scratch) == 8192, "receiver scratch grew");

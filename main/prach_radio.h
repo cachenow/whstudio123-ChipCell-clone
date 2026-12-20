@@ -186,7 +186,12 @@ static bool schedule_block(playback *p, unsigned h, unsigned at, const char **re
 {
     unsigned begin = esp_cpu_get_cycle_count();
     *reason = "grant_late";
-    if (!grant_stage(p, !ra.ndi, at + S31_CPU_US(3900)))
+    unsigned deadline = at + S31_CPU_US(3900);
+#ifdef CONFIG_CHIPCELL_IP
+    if (ra.refresh ? !data_grant_stage(p, !ra.ndi, deadline) : !grant_stage(p, !ra.ndi, deadline))
+#else
+    if (!grant_stage(p, !ra.ndi, deadline))
+#endif
         return false;
     unsigned cycles = esp_cpu_get_cycle_count() - begin;
     if (cycles > ra.grant_max)

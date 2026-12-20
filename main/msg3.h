@@ -13,11 +13,12 @@ typedef struct {
 typedef struct {
     unsigned iterations, pilot_score;
     bool crc_ok, request;
-    uint8_t mac[7];
+    uint8_t mac[26];
 } msg3_result;
 // Set only between complete playback runs, before any worker submission.
 void pusch_rehearsal(bool enable);
 void msg3_collect(msg3_window *out, const volatile uint32_t *raw, int lag16);
+msg3_result data_receive(const msg3_window *window, int hz, unsigned rv, int8_t *history);
 msg3_result pusch_receive(const msg3_window *window, int hz, unsigned rv, int8_t *history);
 msg3_result msg3_receive(const msg3_window *window, int hz, unsigned rv, int8_t *history);
 msg3_result msg3_decode(const msg3_window *window, int hz);

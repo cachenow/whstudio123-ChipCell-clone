@@ -15,7 +15,7 @@ extern bearer_stats drb_stats;
 // The scheduler commits it after playback, before releasing the next job.
 void drb_start(const uint8_t key[16]);
 void drb_stop(void);
-bool drb_receive(const first_ul *m, const uint8_t mac[7]);
+bool drb_receive(const first_ul *m, const uint8_t *mac, unsigned size);
 void drb_deliver(void);
 bool drb_fragment(uint8_t mac[18]);
 void drb_commit(void);

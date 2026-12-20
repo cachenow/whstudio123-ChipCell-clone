@@ -83,3 +83,9 @@ bool grant_stage(playback *p, bool ndi, unsigned deadline)
     _Static_assert(sizeof grant_zero == sizeof grant_control, "NDI grant size");
     return grant_write(p, ndi ? grant_control : grant_zero, deadline);
 }
+
+#include "data_sf7.h"
+bool data_grant_stage(playback *p, bool ndi, unsigned deadline)
+{
+    return grant_write(p, ndi ? data_grant1 : data_grant0, deadline);
+}

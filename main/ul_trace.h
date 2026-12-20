@@ -51,7 +51,7 @@ static void trace_pusch(unsigned half, const msg3_result *r, unsigned round, uns
         (ul_event){half,          power / 256, r->pilot_score, ul_clip,        ra.rx.sn, ra.rx.bytes, round,
                    r->iterations, r->crc_ok,   result,         cell.ctx.stage, 0,        255,         255};
     first_ul m;
-    if (round < 4 && r->crc_ok && first_ul_parse(r->mac, &m)) {
+    if (round < 4 && r->crc_ok && parse_block(r->mac, cell.ctx.stage == EPS_REGISTERED ? 26 : 7, &m)) {
         ul_event *e = &ul_log.events[index];
         e->lcid = m.lcid;
         if (m.bsr)

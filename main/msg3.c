@@ -5,6 +5,7 @@
 #include "rx_scratch.h"
 #include "msg3_sf7.h"
 #include "rv_sf7.h"
+#include "data_sf7.h"
 #include <math.h>
 #include <string.h>
 #ifdef ESP_PLATFORM
@@ -93,19 +94,19 @@ static int HOT valid_crc(const uint8_t *bits, int k)
 static bool rehearsing;
 void pusch_rehearsal(bool enable) { rehearsing = enable; }
 
-static bool HOT decode(const int8_t *llr, uint8_t *bits, unsigned *iterations)
+static bool HOT decode(const int8_t *llr, uint8_t *bits, unsigned *iterations, int k)
 {
-    const int k = 80;
+    const uint8_t *perm = k == 80 ? qpp : data_qpp;
     unsigned energy = 0;
     for (int i = 0; i < 3 * k + 12; i++)
         energy |= (uint8_t)llr[i];
     if (!energy && !rehearsing)
         return false; // all-zero hard decisions also have CRC zero
     memset(scratch.t.ext, 0, k * sizeof(int16_t));
-    for (int iter = 1; iter <= 6; iter++) {
+    for (int iter = 1; iter <= (k == 80 ? 6 : 2); iter++) {
         for (int half = 0; half < 2; half++) {
             for (int i = 0; i < k; i++) {
-                int j = half ? qpp[i] : i;
+                int j = half ? perm[i] : i;
                 scratch.t.sys[i] = llr[3 * j] + scratch.t.ext[j];
                 scratch.t.par[i] = llr[3 * i + 1 + half];
             }
@@ -114,7 +115,7 @@ static bool HOT decode(const int8_t *llr, uint8_t *bits, unsigned *iterations)
                 scratch.t.sys[k + i] = llr[j];
                 scratch.t.par[k + i] = llr[j + 1];
             }
-            constituent(k, half ? qpp : NULL, half ? bits : NULL);
+            constituent(k, half ? perm : NULL, half ? bits : NULL);
         }
         *iterations = iter;
         if (valid_crc(bits, k) && !rehearsing)
@@ -279,9 +280,9 @@ static inline void idft6(const iq *x, int stride, iq *out, int step)
 
 // 36-point inverse DFT split into 6 x 6. Normalisation is folded into
 // soft combining. The last UL symbol is an erasure in this short capture.
-static void HOT combine(int8_t *llr)
+static void HOT combine(int8_t *llr, const int16_t *map, unsigned count)
 {
-    memset(W.llr, 0, sizeof W.llr);
+    memset(W.llr, 0, count * sizeof(float));
     int bit = 0;
     for (int l = 0; l < MSG3_SYMBOLS; l++) {
         if (l == 3 || l == 10)
@@ -297,12 +298,12 @@ static void HOT combine(int8_t *llr)
         }
         for (int j = 0; j < 36; j++) {
             iq sum = W.grid[l][j];
-            int i = soft_map[bit++], q = soft_map[bit++];
+            int i = map[bit++], q = map[bit++];
             W.llr[(i > 0 ? i : -i) - 1] += i > 0 ? sum.r : -sum.r;
             W.llr[(q > 0 ? q : -q) - 1] += q > 0 ? sum.i : -sum.i;
         }
     }
-    for (int i = 0; i < 252; i++) {
+    for (unsigned i = 0; i < count; i++) {
         int v = lroundf(W.llr[i] * (8.f / 4.24264069f));
         llr[i] = clip(v);
     }
@@ -332,7 +333,7 @@ msg3_result HOT pusch_receive(const msg3_window *window, int hz, unsigned rv, in
         return result;
     int8_t llr[252];
     uint8_t bits[80];
-    combine(llr);
+    combine(llr, soft_map, 252);
     // One PID, NDI toggles only for a new transport block. Rate matching
     // changes on retransmission, so add soft bits in decoder order.
     if (history) {
@@ -344,11 +345,43 @@ msg3_result HOT pusch_receive(const msg3_window *window, int hz, unsigned rv, in
                 history[j] = clip(history[j] + llr[i]);
             }
     }
-    result.crc_ok = decode(history ? history : llr, bits, &result.iterations);
+    result.crc_ok = decode(history ? history : llr, bits, &result.iterations, 80);
     if (!result.crc_ok)
         return result;
     for (int i = 0; i < 56; i++)
         result.mac[i / 8] |= bits[i] << (7 - i % 8);
+    return result;
+}
+
+// 3 PRB, QPSK, MCS4. Different transport size, same DMRS and DFT.
+// K=232, D=236, R=8. RV shifts start in the 768-position circular
+// buffer by 192 positions; null positions are excluded before combining.
+msg3_result HOT data_receive(const msg3_window *window, int hz, unsigned rv, int8_t *history)
+{
+    msg3_result result = {0};
+    if (!history || rv > 3)
+        return result;
+    demodulate(window, hz);
+    result.pilot_score = equalize();
+    if (result.pilot_score < PUSCH_MIN_COHERENCE && !rehearsing) {
+        if (!rv)
+            memset(history, 0, 708);
+        return result;
+    }
+    int8_t llr[708];
+    uint8_t bits[232];
+    combine(llr, data_map, 708);
+    if (!rv)
+        memcpy(history, llr, 708);
+    else
+        for (int i = 0; i < 708; i++) {
+            unsigned j = data_rv[rv - 1][i];
+            history[j] = clip(history[j] + llr[i]);
+        }
+    result.crc_ok = decode(history, bits, &result.iterations, 232);
+    if (result.crc_ok)
+        for (int i = 0; i < 208; i++)
+            result.mac[i / 8] |= bits[i] << (7 - i % 8);
     return result;
 }
 

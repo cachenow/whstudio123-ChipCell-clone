@@ -66,7 +66,7 @@ typedef struct {
     unsigned dl_due, refresh, advances, direct;
     unsigned gaps, duplicates, invalid, overflow;
     connection_rx rx;
-    int8_t history[252];
+    int8_t history[708];
     unsigned msg3_round, msg3_retries, msg3_recovered;
     unsigned msg3_due, msg3_captures, msg3_missed, msg3_collect_max;
     unsigned msg3_decoded, msg3_dmrs, msg3_crc, msg3_requests, msg3_max, msg3_iters;
@@ -115,13 +115,19 @@ static void process_ul(unsigned half)
         ra.rx.raw = cell.active;
         ra.rx.lcid = 0;
     }
-    msg3_result r = pusch_receive(&capture.msg3, tx_hz(), rv[round], ra.history);
+    msg3_result r;
+#ifdef CONFIG_CHIPCELL_IP
+    if (cell.ctx.stage == EPS_REGISTERED || (ra.rehearse && number == 2))
+        r = data_receive(&capture.msg3, tx_hz(), rv[round], ra.history);
+    else
+#endif
+        r = pusch_receive(&capture.msg3, tx_hz(), rv[round], ra.history);
     ra.ul_decoded++;
     ra.ul_crc += r.crc_ok;
 #ifdef CONFIG_CHIPCELL_IP
     if (cell.ctx.stage == EPS_REGISTERED) {
         first_ul m;
-        bool more = r.crc_ok && first_ul_parse(r.mac, &m) && drb_receive(&m, r.mac);
+        bool more = r.crc_ok && parse_block(r.mac, 26, &m) && drb_receive(&m, r.mac, 26);
         __atomic_store_n(&ra.feedback, (half << 3) | (more ? 2u : 0u) | r.crc_ok, __ATOMIC_RELEASE);
         unsigned cycles = esp_cpu_get_cycle_count() - start;
         if (cycles > ra.ul_max)

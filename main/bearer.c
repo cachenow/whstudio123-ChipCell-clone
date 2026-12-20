@@ -19,7 +19,8 @@ static stream ul, dl;
 static uint8_t secret[16];
 static unsigned sent, staged;
 static bool connected, complete, has_prefix;
-static uint8_t prefix;
+static uint8_t prefix[21];
+static unsigned prefix_len;
 bearer_stats drb_stats;
 
 void drb_stop(void)
@@ -27,7 +28,8 @@ void drb_stop(void)
     if (connected)
         gateway_session(false);
     connected = complete = has_prefix = false;
-    prefix = 0;
+    prefix_len = 0;
+    eps_wipe(prefix, sizeof prefix);
     eps_wipe(secret, sizeof secret);
     eps_wipe(&ul, sizeof ul);
     eps_wipe(&dl, sizeof dl);
@@ -77,10 +79,10 @@ static bool ipv4(const uint8_t *p, unsigned n, bool down)
     return p[9] == 1 && n >= 28 && (down || (p[20] == 8 && !p[21]));
 }
 
-// UM, TS 36.322. At most four data octets fit a grant. A single LI
-// can terminate one SDU and start another; no second LI can fit.
+// UM, TS 36.322. At most 23 data octets fit a grant. One LI can
+// terminate an SDU and start another. A whole IP packet cannot fit.
 // Deliver after publishing the PHICH decision, retaining the next SDU prefix.
-bool drb_receive(const first_ul *m, const uint8_t mac[7])
+bool drb_receive(const first_ul *m, const uint8_t *mac, unsigned size)
 {
     if (!connected || complete)
         return false;
@@ -88,7 +90,7 @@ bool drb_receive(const first_ul *m, const uint8_t mac[7])
     if (m->lcid != DRB_LCID)
         return more || ul.len != 0;
     unsigned n = m->sdu_bytes;
-    if (n < 3 || n > 6 || m->offset > 7 - n)
+    if (n < 3 || size > 26 || n >= size || m->offset > size - n)
         goto invalid;
     const uint8_t *p = mac + m->offset;
     unsigned sn = ((p[0] & 3u) << 8) | p[1];
@@ -114,18 +116,22 @@ bool drb_receive(const first_ul *m, const uint8_t mac[7])
     n -= 2;
     has_prefix = false;
     if (p[0] & 4) {
-        if (n != 4 || p[2] || p[3] != 0x10 || !partial)
+        if (n < 4 || (p[2] & 128) || (p[3] & 15) || !partial)
             goto invalid;
+        unsigned li = (p[2] << 4) | (p[3] >> 4);
+        if (!li || li >= n - 2)
+            goto invalid;
+        prefix_len = n - 2 - li;
         if (continuation && !ul.len) {
-            ul.data[0] = p[5];
-            ul.len = 1;
+            memcpy(ul.data, p + 4 + li, prefix_len);
+            ul.len = prefix_len;
             return true;
         }
-        prefix = p[5];
+        memcpy(prefix, p + 4 + li, prefix_len);
         has_prefix = more = true;
         partial = false;
         p += 2;
-        n = 1;
+        n = li;
     }
     if (n > sizeof ul.data - ul.len)
         goto invalid;
@@ -163,9 +169,9 @@ void drb_deliver(void)
                 drb_stats.dropped++;
         }
     }
-    ul.len = has_prefix;
+    ul.len = has_prefix ? prefix_len : 0;
     if (has_prefix)
-        ul.data[0] = prefix;
+        memcpy(ul.data, prefix, prefix_len);
 }
 
 bool drb_pending(void)
