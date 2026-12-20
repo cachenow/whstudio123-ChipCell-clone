@@ -474,7 +474,7 @@ bool HOT rar_mix(uint32_t *dst, const int8_t *base, const int16_t (*symbols)[2],
 {
     if (!write_control(dst, base, 64000, deadline))
         return false;
-    // Linear interpolation of the central 36/128 bins. Q4 x 25
+    // Linear interpolation of the central 36 or 60 of 128 bins. Q4 x 25
     // maps to IQ10 with a rounded reciprocal of 400 in Q20.
     int frac = 1;
     for (unsigned j = CONTROL_SAMPLES; j < RAR_POINTS; j++) {

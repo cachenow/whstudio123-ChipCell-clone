@@ -30,25 +30,25 @@ _Static_assert(sizeof(setup_masks) == 49 * MASK_BYTES && sizeof(setup_base) == s
                    sizeof(phich_delta) == 2 * PHICH_SAMPLES,
                "Msg4 profile");
 #ifdef CONFIG_CHIPCELL_IP
-enum { WORDS = MASK_BYTES / 4 };
-_Static_assert(sizeof drb_masks == (1 + 8 * DRB_TB) * MASK_BYTES, "DRB MCS 9 basis");
+enum { DRB_MASK_BYTES = 176, WORDS = DRB_MASK_BYTES / 4 };
+_Static_assert(sizeof drb_masks == (1 + 8 * DRB_TB) * DRB_MASK_BYTES, "DRB MCS 9 basis");
 _Static_assert(sizeof drb_ctrl0 == sizeof setup_base && sizeof drb_ctrl1 == sizeof setup_base,
                "DRB control size");
 #ifdef CONFIG_SPIRAM
-// CPU0 reads one 104-byte row per nonzero nibble, instead of branching
-// over all 456 bits. The table contains only public coding differences.
+// CPU0 reads one 176-byte row per nonzero nibble, instead of branching
+// over all 776 bits. The table contains only public coding differences.
 static uint32_t *nibbles;
 static void prepare_drb(void)
 {
     if (nibbles)
         return;
-    uint32_t *rows = heap_caps_aligned_alloc(64, 2 * DRB_TB * 16 * MASK_BYTES,
+    uint32_t *rows = heap_caps_aligned_alloc(64, 2 * DRB_TB * 16 * DRB_MASK_BYTES,
                                               MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!rows)
         return;
     for (unsigned k = 0; k < 2 * DRB_TB; k++) {
         uint32_t *base = rows + k * 16 * WORDS;
-        memset(base, 0, MASK_BYTES);
+        memset(base, 0, DRB_MASK_BYTES);
         for (unsigned v = 1; v < 16; v++) {
             const uint32_t *prev = base + (v & (v - 1)) * WORDS;
             const uint32_t *bit = drb_masks + (1 + k * 4 + __builtin_ctz(v)) * WORDS;
@@ -84,7 +84,7 @@ static inline float component(const uint8_t *bits, int bit)
     return (bits[bit / 8] & (128u >> (bit % 8))) ? -RAR_SCALE : RAR_SCALE;
 }
 
-static bool render(rar_window *out, const uint8_t *bits);
+static bool render(rar_window *out, const uint8_t *bits, int width);
 
 bool rar_render(rar_window *out, const uint8_t pdu[RAR_BYTES])
 {
@@ -110,7 +110,7 @@ bool rar_render(rar_window *out, const uint8_t pdu[RAR_BYTES])
             for (int k = 0; k < MASK_BYTES; k++)
                 bits[k] ^= rar_masks[(1 + i) * MASK_BYTES + k];
 
-    return render(out, bits);
+    return render(out, bits, 36);
 }
 
 // DL-SCH, 144 bits. Two padding subheaders, contention resolution CE,
@@ -124,7 +124,7 @@ bool setup_render(rar_window *out, const uint8_t identity[6])
         if (identity[i / 8] & (1u << (i % 8)))
             for (int k = 0; k < MASK_BYTES; k++)
                 bits[k] ^= setup_masks[(1 + i) * MASK_BYTES + k];
-    return render(out, bits);
+    return render(out, bits, 36);
 }
 
 // SF4, DL HARQ process 1. RLC STATUS acknowledges all SN below ACK_SN.
@@ -141,7 +141,7 @@ bool status_render(rar_window *out, unsigned sn)
         if (sn & (1u << i))
             for (unsigned k = 0; k < MASK_BYTES; k++)
                 bits[k] ^= status_masks[(i + 1) * MASK_BYTES + k];
-    return render(out, bits);
+    return render(out, bits, 36);
 }
 bool dcch_render(rar_window *out, const uint8_t mac[18])
 {
@@ -152,14 +152,14 @@ bool dcch_render(rar_window *out, const uint8_t mac[18])
         if (mac[i / 8] & (1u << (i % 8)))
             for (unsigned j = 0; j < MASK_BYTES; j++)
                 bits[j] ^= dcch_masks[(i + 1) * MASK_BYTES + j];
-    return render(out, bits);
+    return render(out, bits, 36);
 }
 #ifdef CONFIG_CHIPCELL_IP
-// Same 414 QPSK RE and IFFT as the signaling profile. Only the TB and DCI change.
+// Five central PRBs, 690 QPSK RE. The same 128-point IFFT handles both widths.
 bool drb_render(rar_window *out, const uint8_t mac[DRB_TB])
 {
     uint32_t bits[WORDS] __attribute__((aligned(16)));
-    memcpy(bits, drb_masks, MASK_BYTES);
+    memcpy(bits, drb_masks, DRB_MASK_BYTES);
     for (unsigned k = 0; k < 2 * DRB_TB; k++) {
         unsigned v = (mac[k / 2] >> ((k & 1) * 4)) & 15;
         if (!v)
@@ -178,7 +178,7 @@ bool drb_render(rar_window *out, const uint8_t mac[DRB_TB])
                 bits[j] ^= row[j];
         }
     }
-    return render(out, (const uint8_t *)bits);
+    return render(out, (const uint8_t *)bits, 60);
 }
 bool HOT drb_stage(playback *p, const rar_window *in, bool ndi, unsigned deadline)
 {
@@ -197,7 +197,7 @@ bool HOT status_stage(playback *p, const rar_window *in, unsigned deadline)
     return rar_mix(p->b, status_control, in->iq16, deadline);
 }
 
-static bool render(rar_window *out, const uint8_t *bits)
+static bool render(rar_window *out, const uint8_t *bits, int width)
 {
     // Start after two control symbols at 1.92 Msps. Carry phase from
     // the half-frame epoch, including the first four subframes, into the first CP sample.
@@ -209,9 +209,9 @@ static bool render(rar_window *out, const uint8_t *bits)
     int bit = 0, n = 0;
     for (int l = 2; l < 14; l++) {
         bool crs = l == 4 || l == 7 || l == 11;
-        for (int j = 0; j < 36; j++) {
-            // Localized PRBs 11..13 straddle the unused centre bin.
-            int k = j < 18 ? 110 + j : j - 17;
+        for (int j = 0; j < width; j++) {
+            // Localized PRBs straddle the unused centre bin.
+            int k = j < width / 2 ? 128 - width / 2 + j : j - width / 2 + 1;
             if (crs && j % 6 == (l == 7 ? 0 : 3)) {
                 bins[k] = (iq){0, 0};
                 continue;
@@ -229,7 +229,7 @@ static bool render(rar_window *out, const uint8_t *bits)
         }
     }
     out->iq16[RAR_IQ][0] = out->iq16[RAR_IQ][1] = 0;
-    return bit == 828 && n == RAR_IQ;
+    return bit == width * 23 && n == RAR_IQ;
 }
 
 bool HOT rar_stage(playback *p, const rar_window *in, uint32_t deadline)

@@ -5,7 +5,7 @@
 #include "first_ul.h"
 
 // Fixed RRC profile: EBI 5, DRB1, LCID 3, LCG1, UM10, PDCP7.
-enum { IP_MTU = 1500, DRB_LCID = 3, DRB_TB = 57, DRB_PAYLOAD = DRB_TB - 3 };
+enum { IP_MTU = 1500, DRB_LCID = 3, DRB_TB = 97, DRB_PAYLOAD = DRB_TB - 3 };
 typedef struct {
     unsigned gaps, duplicates, invalid, dropped, up, down, bytes_up, bytes_down;
 } bearer_stats;
