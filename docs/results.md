@@ -1,0 +1,69 @@
+# Measurements and limitations
+
+**English** · [简体中文](results.zh-CN.md) · [ChipCell home](../README.md)
+
+A complete response on the handset demonstrates end-to-end delivery. A playback counter measures local timing. Offline replay checks only the injected inputs. The runs below used different builds and should be evaluated separately.
+
+## Local HTTP over the air
+
+With Ethernet and IP forwarding disabled, a vivo S17t on PLMN 00101 fetched the page at `http://172.16.0.1/` over B41 in a shielded test. All eight GETs returned the same 166-byte HTML body. Host elapsed time for each fresh connection, including ADB overhead, ranged from 336 to 422 ms (median 357 ms). Four more requests split across writes one second apart with a 600-byte test field also returned identical responses. HEAD returned headers only and a missing icon returned 404. These are phone-side HTTP checks using Android nc, not browser render timings.
+
+During the same 60-second run, the board logged one protected registration, 12 GETs, one HEAD and no bearer restoration. It played all 12,000 half-frames. The downlink TCP queue accepted 52 packets and rejected none. The gateway declined 187 non-local packets. This was one short run on one handset.
+
+## Experimental Ethernet forwarding
+
+A shielded vivo S17t used B41, 5 MHz, a 320 MHz CPU, uplink MCS 4 and downlink MCS 9. Two boots of the same firmware broadcast for 60 seconds each. Each run used four separate HTTP/1.0 connections from the phone over LTE to a directly wired PC. The server set a TCP MSS of 480 and sent a fixed 4,096-byte pseudorandom body. Timing on the phone included connection setup and SHA-256 verification with an 18-second request timeout. Other phone traffic remained enabled.
+
+| Run | Download times in seconds | First transmission UL CRC passes | Bearer restorations |
+|---|---|---:|---:|
+| 1 | 16.088, 1.936, 1.468, 1.408 | 3062/3171 | 0 |
+| 2 | 14.703, timeout, 3.554, 1.465 | 2630/2754 | 1 |
+
+Seven of eight transfers passed the digest check. Median successful time was 1.936 s and the fastest request reached 2,909 B/s. Counting complete bodies over total request time, including the timeout, gives 489 B/s. Each run played all 12,000 half-frames without late feedback or deferred downlink blocks. Run 2 had no coherent CRC-valid uplink blocks in seconds 25 through 29. A Service Request restored the bearer. The interrupted TCP request delivered the first 3,216 bytes. Both runs received an external HTTP 204 through the PC proxy and a LAN HTTP 200. Sustained internet throughput and HTTPS remain unverified.
+
+A third run changed the PC sender to write up to 468 bytes every 130 ms. Three transfers passed in 3.994, 6.638 and 11.079 seconds. One TCP connection timed out. For the completed transfers, timestamps on the two hosts suggest about 1.2, 1.2 and 1.8 seconds from the GET at the PC to verification on the phone. This run also required one bearer restoration. The pacing was confined to the test server.
+
+Both restorations followed five consecutive one-second intervals without a coherent, CRC-valid uplink block. Run 2 recorded 118 captures in seconds 25–29 and run 3 recorded 130 in seconds 27–31. Both gaps included fresh random access preambles. Run 3 also yielded an RRC reestablishment request. Capture counts include probes, so empty windows cannot be counted as lost UE packets. Restoration starts a new gateway session that can interrupt TCP. These observations do not establish the initial cause of link loss.
+
+A host srsRAN UE independently decoded 256 random 776-bit downlink blocks at each of 0, +7, −20 and +20 kHz. All CRCs and payloads matched.
+
+## Earlier experiments
+
+In a shielded 60-second B41 run at 320 MHz, the standalone board played 12,000/12,000 half-frames. The vivo S17t completed a protected attach and received replies to 2/2 local pings with 8-byte payloads and 10/10 with 24-byte payloads (219–549 ms for the latter). The board received 232 uplink IP packets and played 23 downlink packets. It counted 365 CRC failures in 1,575 uplink captures, including retries. That count is distinct from IP loss. No Ethernet lease was present. The phone was attached for part of the broadcast window.
+
+**Recovery test, vivo S17t, 5 MHz B41.** Earlier runs lost uplink data after 26–32 seconds even though playback continued. One clean reference timeout started from +11,000 Hz after 8.07 seconds, but only 8/12 local pings returned. Four subsequent Service Requests went unhandled in that build.
+
+With the recovery code, one normal run returned 12/12 pings and decoded 1,448/1,524 uplink attempts including retries. Two further 60-second tests distinguished fresh registration from bearer restoration.
+
+- Toggling airplane mode for six seconds produced two complete attaches in one broadcast. All six pings after the second attach returned.
+- In a separate fault-injection image, withholding downlink transmission from second 16 to 22 produced a loss of service. The phone returned to LTE about five seconds after downlink resumed. The board logged one attach and `SERVICE attempts=1 valid=1 restored=1`. Pings 6–10 were lost and 11–24 returned. The interruption is absent from the distributed source.
+
+These tests demonstrate recovery on one handset. The cause of the original loss and long-term stability remain under investigation.
+
+Two subsequent shielded tests used a live reference and cached holdover. In the latter, a separate test image zeroed both reference search inputs after ADC capture and bounds checks. The handset still used real RF. Both runs completed a 60-second broadcast and a protected attach without a physical WAN.
+
+| Observation | Live reference | Injected reference loss |
+|---|---:|---:|
+| TX correction | +10,200 Hz | +10,200 Hz |
+| Half-frames played | 12,000/12,000 | 12,000/12,000 |
+| UL CRC passes / captures including retries | 1,446/1,513 | 1,435/1,489 |
+| Phone to local gateway pings | 12/12 | 12/12 |
+| Blocks in residual measurement | 1,391 | 1,380 |
+| Block-weighted mean of one-second estimates | −9.9 Hz | +28.7 Hz |
+
+`PLAY_TIME stale_before` counts pre-read timestamps that would have signaled an early completion. The duration check uses the post-read timestamp. Late triggers still stop playback. The 8 µs gap after an extended subframe is reserved for the RF bank switch. Protocol bookkeeping resumes after the next segment starts.
+
+Two TX-off tests of the earlier 7-byte profile used a synthetic subscriber on the S31 at 320 MHz. Neither used a phone or a physical WAN.
+
+1. Injected srsRAN IQ after sample extraction passed 99/99 UL CRCs including registration. Local echo and scripted DNS, TCP and HTTP packets produced four byte-exact IP responses. The host independently decoded 20 regenerated downlink blocks at each of four offsets. An 84-byte echo took about 977 ms from SR to the final SF4.
+2. A diagnostic USB build exchanged dynamic MAC blocks and IP packets with two isolated Linux hosts. A real curl client verified 24 random response bytes from an HTTP server in 2.54 s. Deliberately dropping the first HTTP payload on the simulated WAN gave a 4.06 s transfer after TCP retransmission. This test bypassed user-data IQ decoding. The USB harness and synthetic credentials are excluded from this repository.
+
+A 64-second board replay completed 12,800 half-frames, one EPS attach (31/31 uplink CRCs, no forced grants or ACKs) and 78 scheduled timing refreshes. The test used synthetic PRACH, injected UE IQ and a synthetic subscriber. A separate srsRAN check decoded 64/64 SF4 blocks at four offsets. These are deterministic tests, not a live UE session.
+
+### Access-only measurements
+
+The TX-off firmware with Ethernet enabled ran 12,000 half-frames in 60 seconds at 320 MHz without PSRAM. It exercised 964 synthetic grants and 322 retries without missed captures or late feedback. Minimum free heap was 37,044 bytes. This rehearsal uses forced decisions and measures timing only.
+
+A dedicated TX-off board build injected srsRAN-generated IQ after sample extraction at 320 MHz. During eight seconds it detected 23 scheduling requests and recovered 12 deliberately erased first transmissions. All 177 decoded blocks matched the source, with no forced acknowledgements. There were 22 complete eight-block messages with byte-exact 21-byte NAS payloads, plus one block of a final message at cutoff. The preamble stimulus was synthetic. This does not test the analog link or phone interoperability.
+
+Host tests decoded 512 alternating NDI grants and 512 RLC STATUS blocks at four carrier offsets using a reference srsRAN UE. Six RRC examples spanned 8–39 uplink blocks. In an artificial erasure test, only the two pilot symbols and two data symbols survived in each reception. Both individual receptions failed in 2,195 of 2,200 pairs. Soft combining returned 2,047 byte-exact blocks. This is not a channel error rate estimate. The host tools and test vectors are separate from the firmware.

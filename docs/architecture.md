@@ -1,0 +1,137 @@
+# Firmware architecture and radio timing
+
+**English** · [简体中文](architecture.zh-CN.md) · [ChipCell home](../README.md)
+
+Flash holds the fixed cell profile, system information and coding masks. CPU1 fills and switches the two RF memory banks on schedule. CPU0 processes uplink samples and renders the parts of the response that depend on the phone and frame number. Follow a page request through the firmware below.
+
+```mermaid
+flowchart TD
+  UE["Phone"] <-->|"B41 TDD"| RF["S31 RF"]
+  RF <--> PHY["LTE PHY"]
+  PHY <--> L2["MAC · RLC · PDCP"]
+  L2 <-->|"Signaling"| EPS["RRC · NAS · EPS"]
+  L2 <-->|"DRB1"| IP["lwIP"]
+  IP <-->|"Default"| HTTP["Local HTTP"]
+  IP <-->|"Optional"| NAT["Ethernet NAPT"]
+```
+
+## Checking calibration
+
+**Optional shielded holdover.** `CONFIG_CHIPCELL_HOLDOVER` defaults off. With this option enabled a reset can start a transmission even without a reference signal. Keep the enclosure closed and power down before opening it. After a validated measurement, the firmware stores the correction in NVS `cell_rf/ref_v1` with the radio off. It skips unchanged corrections and keeps subscriber state separate. The board has no trusted wall clock. A clean search with no decoded MIB permits up to three consecutive cached starts. A short window of fewer than 18 observations can also permit reuse if frame timing and cell identity are consistent within the window. At 2500 MHz, all observations translated to the transmit carrier must fit within a 500 Hz span and lie within 600 Hz of the stored correction. They cannot replace it. A failed full stability window, PLL or ADC failure, invalid record or failed counter commit prevents fallback. Look for `CAL_CACHE verified=1` on measurement or `CAL_HOLDOVER` on reuse. Disable holdover after changing the oscillator until a fresh lock is available.
+
+`CONFIG_CHIPCELL_UL_TRACE` reports `UL_OFFSET` after RF shutdown. Each second of the first minute aggregates coherent CRC-valid uplink blocks after registration. The phase between the two DMRS symbols measures residual offset modulo 2 kHz. The UE follows the downlink, so these samples do not update the saved correction or steer the transmitter. `UL_SIGNAL` includes failed attempts and shows mean pilot power and coherence. These are internal units, not calibrated RF measurements.
+
+For registered PUSCH data only, CPU0 feeds one eighth of the measured phase drift in Hz back to the **receiver** mixer. Only coherent CRC-valid blocks update the estimate. For residuals above 250 Hz in magnitude, two observations within 80 ms must agree within 60 Hz before switching to their mean. Each jump requires a residual below 800 Hz in magnitude and a target within ±600 Hz. The correction saturates at ±500 Hz and resets on a new request or after 400 ms without a qualifying block. `UL_OFFSET mean_hz` reconstructs the offset from the original receiver tuning. `rx_mae_hz` is the mean absolute residual after applying the previous estimate, before per-block phase equalization. Neither metric measures absolute transmitter accuracy. In one run at second 30, all 25 qualifying blocks were above the original tuning (94–267 Hz, mean 172 Hz) and their remaining mean absolute error was about 38 Hz.
+
+Both channels share an eight-second search budget, with a six-second initial budget per channel. Once nine valid observations have accumulated on one channel, that channel can use the remaining shared budget. Time is checked before each capture, so the last decode may finish slightly later. `CAL_TIME ms` starts at the first tune and excludes rehearsal, PHY initialization and restart. By default a failed search leaves RF off. If the first 16 timing positions give no valid decode, the receiver tries gain code 78 after 71 within the same budget.
+
+After the first MIB, capture timestamps predict the frame number and PBCH phase. The receiver verifies the CRC, frame number, cell, bandwidth and antenna count on each decode. `CAL_WINDOW` reports the window size, inlier count, median absolute deviation (MAD), difference between the last and first six-frame medians, and inlier span. The window holds up to 30 frames. The inlier radius about the median is 3.5 MAD, bounded below by 100 Hz and above by half the span limit. At least 18 frames and two thirds of the window must agree. The span limit is the smaller of 0.2 ppm and 500 Hz. The endpoint medians must differ by at most 75% of that limit. `CAL_RESULT tx_hz` is the proposed correction at 2500 MHz. RX-only tests cannot verify the transmitted frequency.
+
+The lab profile uses B41 at 2500 MHz, PCI 42, PLMN 00101, 25 RB, TDD configuration 1 and special subframe configuration 0. A successful run reports `tx_complete` and returns to idle. A completed playback counter alone cannot verify RF quality or phone reception.
+
+## Listening for a phone
+
+Enable `CONFIG_CHIPCELL_PRACH` in the ChipCell menu to rehearse the buffer handoff and correlation without transmitting. On a fresh configuration, PRACH defaults on when shielded TX is enabled. A dry run uses synthetic buffer contents. Only a shielded broadcast with both options enabled listens for real uplink preambles.
+
+The current SIB2 offers PRACH in subframe 3 every 10 ms. The receiver covers odd frame numbers only, once per 20 ms. This leaves the longer flash reads in even frames undisturbed. CPU1 takes a bounded 16 Msps snapshot into bank B, copies selected sample pairs to 8 KiB of SRAM and restores all 108 downlink pages before SF4. CPU0 runs a 1,024-point correlation after SF4. The two-sample averaging stage is intended for an isolated single phone. Its rejection of other channels is limited.
+
+After RF shutdown, check the `PRACH` summary. With preamble monitoring alone, a full 60 s run should have 3,000 captures and analyses with zero skips. Cycle counts use 320 cycles per microsecond. Up to 16 recent `PRACH_HIT` records show the candidate preamble ID, residual delay in 16 Msps samples, seven-byte response and disposition. The delay includes unmeasured hardware latency.
+
+### Optional single-phone access experiment
+
+`CONFIG_CHIPCELL_RAR` requires PRACH and defaults on for a fresh shielded TX configuration. With TX off, startup exercises detection and forces synthetic responses at eligible opportunities. With shielded TX enabled, a detected preamble can trigger a real SF9 downlink response, which may cause a phone to transmit Msg3. Use an isolated test phone and RF enclosure. ChipCell replies with Msg4, schedules seven-byte uplink blocks and extracts the initial NAS message. A received Attach Request does not register a phone.
+
+- SF3 uses format 0. SF9 uses RA-RNTI 4, DCI 1A, central PRBs 11–13 and a 56-bit RAR. The grant uses temporary C-RNTI `0x1234`, three PRBs and MCS 0. Only one phone and timing advance 0–17 are supported.
+- The firmware reserves the last odd frame in each 80 ms cycle for SIB2 preparation. Msg4 also reserves the preceding SF3 capture and corresponding RAR opportunity because it shares bank B. During RF operation, only current-frame detections qualify. A late result leaves the original SF9 in place. A partial write requires a full restore before the TX deadline.
+- Check `RAR` for slot, deadline and playback counters. Per-hit `response` values include `monitor`, `reserved`, `unplayed`, `late`, `aborted` and `played`. Playback completion only measures the local radio. The lab waveform ends 128 samples (8 µs) early for the bank switch. The last symbol is truncated.
+- The host srsRAN UE decoded 4,608 generated responses with added noise (20 dB average subframe SNR, known timing and carrier compensation).
+
+### Receiving a connection request
+
+Only completed SF9 responses arm a capture in SF7 of the following frame. The 16 Msps ADC window covers 13 symbols. CPU1 averages four adjacent samples, removes the CP and restores bank B. CPU0 uses 128-point FFTs at 1.92 Msps, both DMRS symbols, 36-point despreading and an 80-bit Turbo block with CRC24A and up to six iterations. The last symbol is an erasure. This receiver assumes the published SIB2, a fixed three-PRB grant and a single dominant UE.
+
+RX retains manual gain across TX transitions and uses the nominal 13 MHz analog filter. Remove DC and smooth the channel estimates across up to nine adjacent subcarriers. This assumes a short shielded link.
+
+- Two 8 KiB areas hold the handoff and DSP scratch respectively. PRACH, RAR, Msg3 and Msg4 reuse them in sequence. The six-byte contention identity goes directly into Msg4 and is omitted from logs.
+- Read the `MSG3` line after the run. `missed` counts unavailable capture windows, `dmrs` counts pilot matches, `crc` counts valid transport blocks and `requests` counts accepted six-byte RRCConnectionRequest messages. `max_iter` includes failures. `MEM` reports stack and heap watermarks in bytes.
+- Dry runs use synthetic data to exercise ACK, NACK and Msg4 generation. Zero valid requests is normal. In RF mode only a current transport block with a good CRC and a valid connection request can trigger Msg4.
+- Optional `CONFIG_CHIPCELL_UL_TRACE` emits up to 16 failed Msg3 events, the first 48 post-registration UL events, the last 64 other events and one failed pilot pair after RF shutdown. It omits payloads.
+
+### Replying with RRCConnectionSetup
+
+N is the radio frame with the detected preamble. A half-frame sequence number prevents stale results triggering a later reply.
+
+| Frame | Subframe | Action |
+|---|---|---|
+| N | 3, 9 | Detect preamble and respond with RAR |
+| N+1 | 7 | Capture Msg3. CPU0 publishes its CRC decision before rendering the reply. CPU1 restores bank B concurrently |
+| N+2 | 1 | Overlay PHICH in the first DwPTS symbol. A late decision defaults to NACK |
+| N+2 | 4 | Schedule Msg4 using the temporary C-RNTI, three central PRBs, MCS 2 and RV0 for 144 bits |
+
+Two padding subheaders, a contention resolution CE subheader and a CCCH subheader take four bytes. The CE takes six bytes, followed by an eight-byte RRCConnectionSetup for SRB1, TDD ACK/NACK bundling and scheduling requests. Identity bits select the coding masks. Msg4 reuses the Msg2 IFFT and mixer.
+
+Check `MSG4` for zero `feedback_late`, `late` and `aborted` counts. The minimum interval from CPU1 submission to CRC decision readout, including handoff, is `budget_min_cycles`. The `played` count measures local completion only. A host srsRAN UE verified 2,048 Msg4 blocks and 2,048 PHICH responses at four carrier offsets. See the [handset measurements](results.md).
+
+### From Msg4 to SetupComplete
+
+Msg4 configures PUCCH format 1, resource 0 and SR index 12. A phone can request resources in SF7 every 10 ms. The detector samples 64 points per symbol over 13 symbols and correlates the two slots separately to allow independent phases at opposite band edges. Its normalized score threshold is 100 out of 1,000. Sparse sampling assumes one isolated UE.
+
+| Frame | Subframe | Action |
+|---|---|---|
+| M | 7 | Prepare an uplink grant at the next available opportunity |
+| M+1 | 1 | Send DCI 0 for the new C-RNTI, three central PRBs, MCS 0 and NDI 1 |
+| M+1 | 7 | Receive a 56-bit block using the same PUSCH decoder |
+| M+2 | 1 | Send PHICH ACK or NACK |
+
+M is the grant preparation frame. After Msg4 or the last segment of a downlink request, proactively grant the expected response. Only a validated response advances the protocol. After registration the IP profile grants proactively, even without an SR. The firmware suspends new random access while waiting. The basic profile allows two new uplink grants per 80 ms. The PSRAM profile below can chain more grants. It suppresses grants too close to the playback boundary for feedback. Only a played grant arms reception.
+
+Before granting a new block, the scheduler reserves both its first reception and the first synchronous retry. An SR that would conflict with SIB2 preparation is retained for 40 ms. Consecutive signaling blocks are normally 20 or 60 ms apart. The fixed SF7 process toggles NDI for each new block. On a timely CRC failure it listens again 10 ms later without a new grant, combining RV 0, 2, 3, 1 in a shared buffer (252 bytes for signaling, 708 for user data). Playback end, a late decision, a collision with SIB2 preparation or exhaustion of three retries can end the transfer. Msg3 uses the same soft buffer, reset for each new RAR. Optional SF8 monitoring is diagnostic only.
+
+One 512-byte buffer holds an initial SRB1 PDCP PDU, with a limit of 136 new grants. RLC AM accepts consecutive segments from SN 0, ignores duplicates and stops on a gap, resegmentation or a length indicator. After reassembly the receiver checks the initial PDCP header, zero MAC-I and the RRC root fields, then extracts NAS in place. Optional non-critical extensions are opaque. A complete message triggers a cumulative RLC STATUS in SF4. There is no general RLC retransmission window.
+
+- `SR` and `UL` distinguish dry-run overrides (`forced`) from detected requests and CRC passes. RF operation never forces success. `MSG4.feedback_late` covers both Msg3 and subsequent blocks.
+- `RLC` counts continuation grants, retries and transfers cut short by playback (`boundary`). `status` counts local playback. `complete` means a decoded SetupComplete. `attach` checks the mandatory containers of a plain Attach Request. No subscriber identity or NAS payload is logged.
+
+### Single test subscriber
+
+With RAR enabled, [the access handler](../main/access.h) passes the first NAS message to [the EPS state machine](../main/eps.c). Eight single-use vectors are prepared before RF starts. The profile is Milenage, AMF 8000, EEA2/EIA2, APN `babylte`, EPS bearer 5 and IPv4 172.16.0.2. An old local GUTI may trigger fresh AKA but cannot restore a session. No AUTS resynchronization, ESM information exchange, or general RLC recovery is provided. Only the fresh challenge response is checked inside an old integrity-only NAS envelope. No old session is resumed.
+
+Follow the [test SIM guide](subscriber.md) on a dedicated board. NVS namespace `chipcell` takes a 40-byte blob `subscriber` (8-byte encoded EPS mobile identity for a 15-digit IMSI, 16-byte K, 16-byte OPc) and a u64 `sqn` with the next unused 48-bit sequence number. It reserves 256 sequence numbers per broadcast before use. Do not roll back the counter. This layout uses ordinary unencrypted lab NVS. Without a valid profile the firmware can only exercise the initial access path. Never publish NVS or a full flash dump.
+
+`EPS registered` requires a protected Attach Complete for EBI 5. The PTI must match the request or be zero (unassigned) in the response. A conflicting explicit PTI fails the attach. A single 512-byte assembly area serves SRB1 and SRB2 in sequence. After registration the board schedules neutral timing advance every 800 ms. `LINK active` records local state. Check reception separately on the handset. For a combined attach the lab cell assigns a local LAI and temporary identity. No CS core, voice or SMS service is provided.
+
+After at least 400 ms without a valid uplink block, the IP profile alternates 80 ms of random-access opportunities with 80 ms of probes for the existing bearer. `REACQUIRE` counts the reserved cycles and actual captures. A fresh connection request can carry an LTE Service Request for this broadcast’s registered phone. The board checks S-TMSI, KSI, forward COUNT and the short MAC, derives new access keys and requires both protected RRC completions before restarting DRB1. `SERVICE attempts/valid/restored` counts these separately from a fresh attach. The registration lives only in RAM for one broadcast. Recovery starts a new gateway session and may interrupt open TCP connections.
+
+## IPv4 on the single default bearer
+
+[The local page](../main/page.c) runs on the S31 in the lwIP thread, bound to LTE TCP port 80. It serves HTTP/1.0 and HTTP/1.1 GET and HEAD for the root path, then closes the connection. Up to three clients can send headers of at most 4,096 bytes with a timeout of about ten seconds. No cable, DNS or external assets are required. This mode offers neither HTTPS nor internet forwarding. After RF shutdown, check `HTTP get/head/bad/timeout` and verify delivery separately on the phone.
+
+- [DRB1](../main/bearer.c) uses LCID 3, LCG1, 7-bit PDCP SN with EEA2, and in-order 10-bit RLC UM. A missing segment discards the affected packet. Only plain IPv4 headers with ICMP echo, TCP or UDP up to 1500 bytes are supported. IP fragments are dropped.
+- [The gateway](../main/gateway.c) runs in the lwIP thread. The first session requires a protected Attach Complete. Resumption requires the complete Service Request procedure above. Uplink queues two packets. When PSRAM allocation succeeds, downlink schedules ICMP, TCP and UDP at packet boundaries with two, sixteen and four slots respectively. TCP has two turns per round. The fallback is a shared two-slot FIFO. Full queues drop packets. The following forwarding features apply only in Ethernet mode. NAPT has 64 entries. The build fixes spurious TCP resets on mapping refresh in a local copy of the pinned SDK source. Replacing the session invalidates queued traffic and clears mappings. Use an isolated test network, as an attached device has access to routed destinations.
+- The radio and rendering tasks use static 6 KiB and 4 KiB stacks in high-speed SRAM. The base packet buffers occupy 6,032 bytes of low-power RAM. Queue indices stay in high-speed SRAM. Extra queues and coding differences use 30,160 and 546,304 bytes of PSRAM respectively.
+- Signaling uses 7-byte UL grants with up to six Turbo iterations. After registration the IP profile uses 26 bytes (three PRBs, MCS 4, QPSK, up to two iterations). Downlink data uses 97 bytes (five PRBs, MCS 9, QPSK). Signaling retains 18 bytes. Blocks carry up to 23 bytes up and 94 down for PDCP. The PDCP discard timer is 1,500 ms. Two standalone UL grant opportunities remain per 80 ms. With PSRAM, a conditional grant with positive feedback is staged in internal SRAM and selected only on CRC success with further data pending. An active UE can also receive an SF1 grant prepared after SF0 staging in half-frame 15. This permits SF7 first attempts in phases 1, 3, 5, 7, 9 and 11. Phase 13 remains available for a retry. Timing advance takes precedence once per 800 ms. Downlink data can use SF4 in phases 2, 6, 10 and 14. Phase 10 is available only if a valid uplink was seen within 80 ms. The per-cycle ceilings before overhead are 1,725 B/s up and 4,700 B/s down. Scheduling gaps, timing updates, retries and packet headers reduce usable rates. Bulk traffic and HTTPS may time out. General downlink HARQ and paging are not implemented.
+- At shutdown inspect `EPS registered`, `DRB up/down` (queued uplink IP packets and fully played downlink packets), `GATEWAY input/output` (packets submitted to lwIP and enqueued for LTE), `offline`, `drops`, and `dropped`. These counters do not confirm receipt at the other endpoint. Optional `CONFIG_CHIPCELL_ECHO_PROBE` attempts one local echo request every five seconds, up to twelve. SF8 feedback is grouped by signaling, timing advance and data.
+
+The receiver removes DC per symbol and publishes feedback immediately after CRC. After tracing the pilots and handing off the uplink, it can reuse the same buffer for the next SF4. Inspect `DATA_UL` for first attempts, `UL_CHAIN` for consecutive grants, `DATA_DL` for renders after uplink, and `EGRESS` for accepted/rejected packet counts. Divide cycle counts by 320 for microseconds.
+
+## Inside the firmware
+
+| Path | Purpose |
+| --- | --- |
+| [main/main.c](../main/main.c) | Boot sequence and one-shot RF policy |
+| [main/cal.c](../main/cal.c) | 16 to 1.92 Msps conversion, PSS/SSS, PBCH and frequency estimation |
+| [main/radio.c](../main/radio.c) | Hardware playback and deadline checks |
+| [main/prach_radio.h](../main/prach_radio.h) | SF3 capture, buffer restoration and bounded diagnostics |
+| [main/prach.c](../main/prach.c) and [main/rar.h](../main/rar.h) | Preamble correlation and MAC response packing |
+| [main/rar_tx.c](../main/rar_tx.c) | Fixed-grant RAR, Msg4 and RLC STATUS coding and waveform generation |
+| [main/msg3.c](../main/msg3.c) | Shared PUSCH receiver and Msg3 UL-CCCH validation |
+| [main/sr.c](../main/sr.c), [main/first_ul.h](../main/first_ul.h) | Scheduling requests and initial uplink MAC parsing |
+| [main/connection.c](../main/connection.c) | Bounded SRB1 reassembly and initial NAS extraction |
+| [main/replay.c](../main/replay.c) | IQ expansion, PBCH overlay and carrier correction |
+| [main/waveform](../main/waveform) | Fixed signal tables for this cell and RF memory checks |
+| [main/eps.c](../main/eps.c), [main/subscriber.c](../main/subscriber.c), [main/access.h](../main/access.h) | Test profile, registration and bearer recovery |
+| [main/bearer.c](../main/bearer.c), [main/gateway.c](../main/gateway.c), [main/page.c](../main/page.c) | DRB1, IPv4 and the local page |
+| [main/ethernet.c](../main/ethernet.c) | RGMII, PHY configuration and DHCP |
+| [radio](../radio) | S31 clock assumptions, RF setup and vector memory copies |
+
+The firmware keeps 200 frequently used pages on chip and caches 639 pre-rotated pages plus up to eight fixed control waveforms in PSRAM. CPU1 uses 128-bit PIE for copying and PBCH overlay. CPU0 renders the changing payloads. The tables fix cell identity, SIBs and resource layout. Changing these parameters requires new tables. Offline generation and validation tools live outside this firmware project.
