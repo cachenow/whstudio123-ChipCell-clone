@@ -23,7 +23,15 @@ typedef struct {
 // Only touch the low-rate packet storage once per IP datagram. Keep
 // indices polled by the PHY in HP SRAM. Slots are written before publication.
 static packet storage[2][2] __attribute__((section(".rtc.bss"), aligned(16)));
-static queue tx = {.slot = storage[0]}, rx = {.slot = storage[1]};
+enum { ECHO, STREAM, DATAGRAM, LANES };
+static queue tx = {.slot = storage[0]}, rx[LANES] = {{.slot = storage[1]}};
+static unsigned cursor, rejected[LANES], accepted[LANES];
+static unsigned lane(unsigned proto)
+{
+    if (!rx[STREAM].slot)
+        return ECHO;
+    return proto == 6 ? STREAM : proto == 17 ? DATAGRAM : ECHO;
+}
 static struct netif lte;
 static unsigned epoch, current, dns4;
 static bool initialized;
@@ -63,17 +71,28 @@ bool gateway_up(const uint8_t *ip, unsigned n)
 }
 bool gateway_pending(void)
 {
-    return LOAD(rx.read) != LOAD(rx.write);
+    for (unsigned i = 0; i < LANES; i++)
+        if (LOAD(rx[i].read) != LOAD(rx[i].write))
+            return true;
+    return false;
 }
 unsigned gateway_down(uint8_t *ip)
 {
-    packet *p = front(&rx, LOAD(epoch));
-    if (!p)
-        return 0;
-    unsigned size = p->size;
-    memcpy(ip, p->bytes, size);
-    STORE(rx.read, LOAD(rx.read) + 1);
-    return size;
+    // Packet boundaries only. TCP packets share one FIFO to preserve order.
+    static const uint8_t turns[] = {STREAM, ECHO, STREAM, DATAGRAM};
+    unsigned generation = LOAD(epoch);
+    for (unsigned i = 0; i < sizeof turns; i++) {
+        queue *q = &rx[turns[cursor]];
+        cursor = (cursor + 1) % sizeof turns;
+        packet *p = front(q, generation);
+        if (p) {
+            unsigned size = p->size;
+            memcpy(ip, p->bytes, size);
+            STORE(q->read, LOAD(q->read) + 1);
+            return size;
+        }
+    }
+    return 0;
 }
 void gateway_session(bool active)
 {
@@ -81,7 +100,8 @@ void gateway_session(bool active)
     if ((g & 1) != active)
         STORE(epoch, g + 1);
     if (!active)
-        (void)front(&rx, 0);
+        for (unsigned i = 0; i < LANES; i++)
+            (void)front(&rx[i], 0);
 }
 uint32_t gateway_dns(void)
 {
@@ -90,14 +110,18 @@ uint32_t gateway_dns(void)
 
 static err_t output(struct netif *iface, struct pbuf *b, const ip4_addr_t *dst)
 {
-    packet *p = reserve(&rx, current);
+    unsigned id = lane(pbuf_get_at(b, 9));
+    queue *q = &rx[id];
+    packet *p = reserve(q, current);
     if (!p || current != LOAD(epoch) || dst->addr != PP_HTONL(0xac100002) || b->tot_len > IP_MTU ||
         pbuf_copy_partial(b, p->bytes, b->tot_len, 0) != b->tot_len) {
+        rejected[id]++;
         drops++;
         return ERR_BUF;
     }
     p->size = b->tot_len;
-    STORE(rx.write, LOAD(rx.write) + 1);
+    STORE(q->write, LOAD(q->write) + 1);
+    accepted[id]++;
     returned++;
     return ERR_OK;
 }
@@ -116,7 +140,7 @@ static bool activate(void)
     IP4_ADDR(&addr, 172, 16, 0, 1);
     IP4_ADDR(&mask, 255, 255, 255, 252);
     ip4_addr_set_zero(&gw);
-    // The pinned IDF NAPT allocator asserts on OOM. Table = 32 x 32 B.
+    // The pinned IDF NAPT allocator asserts on OOM. Allow room for 64 entries.
     if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 4096 ||
         !netif_add(&lte, &addr, &mask, &gw, NULL, configure, ip4_input))
         return false;
@@ -152,7 +176,7 @@ static void probe_phone(void)
     }
     if (seq >= 12 || (int32_t)(now - next_probe) < 0 || gateway_pending())
         return;
-    packet *p = reserve(&rx, current);
+    packet *p = reserve(&rx[ECHO], current);
     if (!p)
         return;
     uint8_t echo[28] = {0x45, 0, 0, 28, 0, 0, 0, 0, 64, 1, 0, 0, 172, 16, 0, 1,
@@ -163,7 +187,7 @@ static void probe_phone(void)
     memcpy(echo + 22, &sum, 2);
     p->size = sizeof echo;
     memcpy(p->bytes, echo, sizeof echo);
-    STORE(rx.write, LOAD(rx.write) + 1);
+    STORE(rx[ECHO].write, LOAD(rx[ECHO].write) + 1);
     probes++;
     next_probe = now + 5000;
 }
@@ -218,6 +242,17 @@ static void pump(void *unused)
 static void start(void *unused)
 {
     if (!initialized) {
+#ifdef CONFIG_SPIRAM
+        // One allocation, owned for the firmware lifetime. With no external
+        // memory, keep the original two-slot FIFO for all protocols.
+        if (!rx[STREAM].slot) {
+            packet *extra = heap_caps_malloc(4 * sizeof(packet), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (extra) {
+                rx[STREAM].slot = extra;
+                rx[DATAGRAM].slot = extra + 2;
+            }
+        }
+#endif
         initialized = true;
         pump(NULL);
     }
@@ -234,6 +269,9 @@ static void report(void *unused)
 #endif
     deactivate();
     initialized = false;
+    printf("EGRESS lanes=%u icmp=%u/%u tcp=%u/%u udp=%u/%u\n", rx[STREAM].slot ? LANES : 1,
+           accepted[ECHO], rejected[ECHO], accepted[STREAM], rejected[STREAM],
+           accepted[DATAGRAM], rejected[DATAGRAM]);
     printf("GATEWAY sessions=%u input=%u output=%u dropped=%u offline=%u dns=%u\n", sessions, injected,
            returned, drops, offline, LOAD(dns4) != 0);
 }
