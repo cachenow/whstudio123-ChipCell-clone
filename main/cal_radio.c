@@ -19,6 +19,10 @@
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
 #include "nvs_flash.h"
+#ifdef CONFIG_CHIPCELL_HOLDOVER
+#include "holdover.h"
+#include "nvs.h"
+#endif
 #include "soc/soc.h"
 #include "soc/hp_system_reg.h"
 #include "freertos/FreeRTOS.h"
@@ -122,8 +126,10 @@ static bool IRAM_ATTR snapshot(uint32_t *trigger)
 
 // Both reference channels share a deadline. If two full phase sweeps
 // find no usable timing hint, give the next channel the remaining time.
-static bool survey(int khz, boot_record *out, int64_t deadline)
+static bool survey(int khz, boot_record *out, int64_t deadline, bool *clean)
 {
+    bool prior = *clean;
+    *clean = false;
     int lo = (khz + 500) / 1000;
     if (!tune(lo)) {
         printf("CAL pll_fail=%d\n", lo);
@@ -278,6 +284,9 @@ static bool survey(int khz, boot_record *out, int64_t deadline)
            "rejected_windows=%d max_dsp_us=%u reacquire=%d ms=%u\n",
            khz, good, tracking, hints, pss, pbch, decoded, result.used, rejected, peak / S31_CPU_MHZ,
            searches, (unsigned)((esp_timer_get_time() - started) / 1000));
+    // Missing or contradictory observations must not mask ADC, PLL
+    // or bounds failures. A partial lock needs a new measurement.
+    *clean = prior && good >= 4 && !misses && !decoded && !rx_pll_status();
     return stable;
 }
 
@@ -294,6 +303,50 @@ enum boot_path cal_resume(boot_record *out)
     printf("BOOT reset=%d path=%d auto_lab=%d\n", reason, path, SHIELDED_TX);
     return path;
 }
+
+#ifdef CONFIG_CHIPCELL_HOLDOVER
+// Run only after RF shutdown. Never touch the subscriber namespace.
+// NVS checks its blob CRC. Validate the full profile and read back
+// the committed use count before allowing a cached restart.
+static bool saved_reference(boot_record *r, bool fresh)
+{
+    nvs_handle_t n;
+    if (nvs_open("cell_rf", NVS_READWRITE, &n) != ESP_OK)
+        return false;
+    holdover h = {0};
+    size_t size = sizeof h;
+    bool found = nvs_get_blob(n, "ref_v1", &h, &size) == ESP_OK && size == sizeof h && hold_valid(&h);
+    bool ok = false;
+    if (fresh) {
+        if (found && !h.used && h.ref.tx == r->tx && h.ref.khz == r->khz && h.ref.pci == r->pci) {
+            ok = true; // unchanged correction, avoid an unnecessary flash write
+            goto done;
+        }
+        h = (holdover){HOLD_VERSION, RF_CENTER_HZ, 0, *r};
+        if (!hold_valid(&h))
+            goto done;
+    } else {
+        if (!found)
+            goto done;
+        h.used++;
+    }
+    if (nvs_set_blob(n, "ref_v1", &h, sizeof h) != ESP_OK || nvs_commit(n) != ESP_OK)
+        goto done;
+    holdover check;
+    size = sizeof check;
+    ok = nvs_get_blob(n, "ref_v1", &check, &size) == ESP_OK && size == sizeof check &&
+         check.version == h.version && check.center == h.center && check.used == h.used &&
+         check.ref.magic == BOOT_MAGIC && check.ref.check == h.ref.check &&
+         boot_check(&check.ref) == h.ref.check;
+    if (ok && !fresh) {
+        *r = h.ref;
+        printf("CAL_HOLDOVER use=%u limit=%u tx_hz=%d age=unknown\n", (unsigned)h.used, HOLD_LIMIT, r->tx);
+    }
+done:
+    nvs_close(n);
+    return ok;
+}
+#endif
 
 bool calibrate(void)
 {
@@ -314,15 +367,25 @@ bool calibrate(void)
     cal_init();
     boot_record record = {0};
     int64_t started = esp_timer_get_time(), deadline = started + 8000000;
-    bool ok = survey(2330000, &record, deadline) ||
-              (esp_timer_get_time() < deadline && survey(2624600, &record, deadline));
+    bool clean = true;
+    bool ok = survey(2330000, &record, deadline, &clean) ||
+              (esp_timer_get_time() < deadline && survey(2624600, &record, deadline, &clean));
     printf("CAL_TIME ms=%u\n", (unsigned)((esp_timer_get_time() - started) / 1000));
     chipcell_rf_off();
-    if (!ok)
+    if (ok) {
+        printf("CAL_RESULT khz=%d pci=%d hz=%.1f span=%.1f tx_hz=%d provisional=1\n", record.khz,
+               record.pci, record.hz10 / 10., record.spread10 / 10., record.tx);
+        record.check = boot_check(&record);
+        record.magic = BOOT_MAGIC;
+#ifdef CONFIG_CHIPCELL_HOLDOVER
+        printf("CAL_CACHE verified=%d\n", saved_reference(&record, true));
+    } else if (clean && saved_reference(&record, false)) {
+        // The same one-shot handoff, playback rehearsal and timeout apply.
+#endif
+    } else {
         return false;
-    printf("CAL_RESULT khz=%d pci=%d hz=%.1f span=%.1f tx_hz=%d provisional=1\n", record.khz, record.pci,
-           record.hz10 / 10., record.spread10 / 10., record.tx);
-    record.check = boot_check(&record);
+    }
+    record.magic = 0;
     pending = record;
     pending.magic = BOOT_MAGIC;
     return true;

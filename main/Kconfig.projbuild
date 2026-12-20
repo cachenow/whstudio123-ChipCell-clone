@@ -12,9 +12,19 @@ menu "ChipCell"
         help
             Keep this disabled for receive and timing checks. Enabling it
             allows a calibration tone and a single 2500 MHz LTE broadcast
-            after a reference lock and successful rehearsal. Every power-on
+            after a valid correction and successful rehearsal. Every power-on
             or external reset can start another run. The board cannot sense
             whether the RF path is isolated.
+
+    config CHIPCELL_HOLDOVER
+        bool "Allow saved frequency correction on reference timeout (isolated lab)"
+        depends on CHIPCELL_SHIELDED_TX
+        default n
+        help
+            Save the last verified reference in a separate NVS namespace.
+            Allow three consecutive timed runs without a decodable reference.
+            A reset may start RF even with the reference cable disconnected.
+            Disable after changing the crystal or moving the board.
 
     config CHIPCELL_LONG_REHEARSAL
         bool "Run the full 60-second timing rehearsal before RX calibration"
