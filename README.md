@@ -6,11 +6,11 @@ How much of an LTE cell fits inside a Wi-Fi microcontroller?
 
 ChipCell uses the ESP32-S31's own radio and two RISC-V cores to measure a reference cell, correct carrier offset and play a 5 MHz LTE TDD downlink. One core prepares the next system frame number while the other feeds two banks of RF SRAM. A single firmware image holds the waveform and runs the receiver. No external SDR or host IQ stream is required.
 
-**A vivo S17t completed EPS registration and pinged the standalone S31 over the air.** The shielded B41 test used PLMN 00101, phone address `172.16.0.2` and local gateway `172.16.0.1`. The phone fetched a random HTTP response from a wired PC and received an external HTTP 204 through the PC’s existing proxy. Timeouts and reconnections still occur.
+**A vivo S17t registered over LTE and fetched a page served directly by the S31.** The shielded B41 test used PLMN 00101, phone address `172.16.0.2` and local gateway `172.16.0.1`. In the optional forwarding mode the phone fetched a random HTTP response from a wired PC and received an external HTTP 204 through the PC’s existing proxy. Timeouts and reconnections still occur.
 
 ## Build
 
-Use an ESP32-S31 with 16 MiB of flash and a 40 MHz reference. Ethernet targets the Function-CoreBoard-1 with a YT8531 PHY. Disable it under **ChipCell** in menuconfig on other boards. This project uses private PHY interfaces, so use the tested [ESP-IDF revision](https://github.com/espressif/esp-idf/tree/624ded6069c4399e190d62b39ea67d2789ea496f).
+Use an ESP32-S31 with 16 MiB of flash and a 40 MHz reference. Optional Ethernet support targets the Function-CoreBoard-1 with a YT8531 PHY. This project uses private PHY interfaces, so use the tested [ESP-IDF revision](https://github.com/espressif/esp-idf/tree/624ded6069c4399e190d62b39ea67d2789ea496f).
 
 With the Linux ESP-IDF build prerequisites installed, start in the ChipCell checkout. Skip the first block if that SDK and its tools are already installed.
 
@@ -27,7 +27,7 @@ idf.py --preview set-target esp32s31
 idf.py --preview build
 ```
 
-The output is `build/chipcell.bin`. The target is a preview in this SDK. A clean build uses 320 MHz, USB Serial/JTAG, wired DHCP and **LTE transmission disabled**. Check menuconfig if reusing an existing sdkconfig.
+The output is `build/chipcell.bin`. The target is a preview in this SDK. A clean build uses 320 MHz, USB Serial/JTAG, Ethernet off and **LTE transmission disabled**. Check menuconfig if reusing an existing sdkconfig.
 
 Use PSRAM for the full single-phone experiment on the N16R16. In a clean checkout, replace the target and build steps with the commands below. The 250 MHz PSRAM shares MPLL500 with RGMII. Keep the Ethernet DMA buffers and descriptors, decoder scratch and task stacks on chip. With the pinned SDK, enabling CONFIG_ETH_DMA_USE_PSRAM caused a misaligned load in Cache_WriteBack_Addr during Ethernet transmission while RF was active. Only software queues use PSRAM for Ethernet traffic. The default RX-only configuration still builds without PSRAM.
 
@@ -44,7 +44,7 @@ Use a dedicated lab board. A full flash replaces the bootloader, partition table
 idf.py --preview -p /dev/ttyACM0 flash monitor
 ```
 
-1. Connect Ethernet to a DHCP router. Look for `ETH link=up` and `ETH ipv4=...` on the serial console. The radio can run without a lease.
+1. The default demo needs no cable. Only for experimental forwarding, connect Ethernet to a DHCP router. Look for `ETH link=up` and `ETH ipv4=...` on the serial console. The radio can run without a lease.
 2. RX-only boots start with a two-second timing rehearsal. Enable `CONFIG_CHIPCELL_LONG_REHEARSAL` under ChipCell for a 60-second stress test. Broadcast builds default to 60 seconds. Disabling the long rehearsal runs one 1,024-frame cycle (10.24 s) and keeps the post-calibration timing checks. Supply an isolated normal-CP LTE TDD reference at 2330.0 or 2624.6 MHz with a decodable MIB.
 3. On a stable result, the board restarts once, applies the correction and rehearses again. Expect `ChipCell state=dry_complete rf=off`. By default, with no suitable reference it stops at `no_reference`. A timing failure stops playback. Read the last `PLAY` line for the failing stage.
 4. For the optional broadcast, use only an authorized, RF-isolated lab setup. Select **ChipCell → Enable a single timed broadcast** in `idf.py --preview menuconfig`, then build and flash. This setting persists. Power-up or hardware reset can trigger a calibration tone and one transmission (60–3,600 s; default 600 s) after the checks pass. Disconnect power before opening the enclosure. The board cannot detect shielding.
@@ -65,7 +65,7 @@ The lab profile uses B41 at 2500 MHz, PCI 42, PLMN 00101, 25 RB, TDD configurati
 
 ## Listening for a phone
 
-Enable `CONFIG_CHIPCELL_PRACH` in the ChipCell menu to rehearse the buffer handoff and correlation without transmitting. Both this option and shielded TX default to off. A dry run uses synthetic buffer contents. Only a shielded broadcast with both options enabled listens for real uplink preambles.
+Enable `CONFIG_CHIPCELL_PRACH` in the ChipCell menu to rehearse the buffer handoff and correlation without transmitting. On a fresh configuration, PRACH defaults on when shielded TX is enabled. A dry run uses synthetic buffer contents. Only a shielded broadcast with both options enabled listens for real uplink preambles.
 
 The current SIB2 offers PRACH in subframe 3 every 10 ms. The receiver covers odd frame numbers only, once per 20 ms. This leaves the longer flash reads in even frames undisturbed. CPU1 takes a bounded 16 Msps snapshot into bank B, copies selected sample pairs to 8 KiB of SRAM and restores all 108 downlink pages before SF4. CPU0 runs a 1,024-point correlation after SF4. The two-sample averaging stage is intended for an isolated single phone. Its rejection of other channels is limited.
 
@@ -73,7 +73,7 @@ After RF shutdown, check the `PRACH` summary. With preamble monitoring alone, a 
 
 ### Optional single-phone access experiment
 
-`CONFIG_CHIPCELL_RAR` requires PRACH and defaults to off. With TX off, startup exercises detection and forces synthetic responses at eligible opportunities. With shielded TX enabled, a detected preamble can trigger a real SF9 downlink response, which may cause a phone to transmit Msg3. Use an isolated test phone and RF enclosure. ChipCell replies with Msg4, schedules seven-byte uplink blocks and extracts the initial NAS message. A received Attach Request does not register a phone.
+`CONFIG_CHIPCELL_RAR` requires PRACH and defaults on for a fresh shielded TX configuration. With TX off, startup exercises detection and forces synthetic responses at eligible opportunities. With shielded TX enabled, a detected preamble can trigger a real SF9 downlink response, which may cause a phone to transmit Msg3. Use an isolated test phone and RF enclosure. ChipCell replies with Msg4, schedules seven-byte uplink blocks and extracts the initial NAS message. A received Attach Request does not register a phone.
 
 - SF3 uses format 0. SF9 uses RA-RNTI 4, DCI 1A, central PRBs 11–13 and a 56-bit RAR. The grant uses temporary C-RNTI `0x1234`, three PRBs and MCS 0. Only one phone and timing advance 0–17 are supported.
 - The firmware reserves the last odd frame in each 80 ms cycle for SIB2 preparation. Msg4 also reserves the preceding SF3 capture and corresponding RAR opportunity because it shares bank B. During RF operation, only current-frame detections qualify. A late result leaves the original SF9 in place. A partial write requires a full restore before the TX deadline.
@@ -138,10 +138,14 @@ After at least 400 ms without a valid uplink block, the IP profile alternates 80
 
 ### IPv4 on the single default bearer
 
-With PRACH, RAR, Ethernet, lwIP IPv4/ICMP and hardware AES enabled, `CONFIG_CHIPCELL_IP` defaults on. The RF switch remains independent. Use a dedicated lab uplink with DHCP and a subnet disjoint from `172.16.0.0/30`. Connect the cable before startup. The firmware advertises the first available IPv4 DNS server in the default bearer PCO at attach time. Start with a small ping to `172.16.0.1`, then an HTTP endpoint on the wired lab network. The UE is `172.16.0.2`. The Ethernet lease belongs to the board.
+**The default phone demo serves a local page.** Enable TX only in an isolated lab with a provisioned test SIM. Check that PRACH, RAR and `CONFIG_CHIPCELL_IP` are enabled under ChipCell. If reusing an old configuration, turn off `CONFIG_CHIPCELL_ETHERNET`. Build, flash and wait for the phone to register with address `172.16.0.2`. Turn off Wi-Fi, leave cellular data enabled and enter **http://172.16.0.1/** including the scheme. Stay connected if the phone reports no internet access.
+
+[The page](main/page.c) runs on the S31 in the lwIP thread, bound to LTE TCP port 80. It serves HTTP/1.0 and HTTP/1.1 GET and HEAD for the root path, then closes the connection. Up to three clients can send headers of at most 4,096 bytes with a timeout of about ten seconds. No cable, DNS or external assets are required. HTTPS and internet forwarding are unavailable. After RF shutdown, check `HTTP get/head/bad/timeout` and verify delivery separately on the phone.
+
+**Experimental Ethernet forwarding** replaces the page. Enable `CONFIG_CHIPCELL_ETHERNET` under ChipCell in `idf.py --preview menuconfig`, rebuild and flash. Throughput and continuity are not guaranteed. Before boot, connect a dedicated DHCP lab uplink outside `172.16.0.0/30`. The board advertises the first available IPv4 DNS server in the default bearer PCO at attach time. Ping the local gateway or request a page from a wired host.
 
 - [DRB1](main/bearer.c) uses LCID 3, LCG1, 7-bit PDCP SN with EEA2, and in-order 10-bit RLC UM. A missing segment discards the affected packet. Only plain IPv4 headers with ICMP echo, TCP or UDP up to 1500 bytes are supported. IP fragments are dropped.
-- [The gateway](main/gateway.c) runs in the lwIP thread. The first session requires a protected Attach Complete. Resumption requires the complete Service Request procedure above. Uplink queues two packets. When PSRAM allocation succeeds, downlink schedules ICMP, TCP and UDP at packet boundaries with two, sixteen and four slots respectively. TCP has two turns per round. The fallback is a shared two-slot FIFO. Full queues drop packets. NAPT has 64 entries. The build fixes spurious TCP resets on mapping refresh in a local copy of the pinned SDK source. Replacing the session invalidates queued traffic and clears mappings. Use an isolated test network, as an attached device has access to routed destinations.
+- [The gateway](main/gateway.c) runs in the lwIP thread. The first session requires a protected Attach Complete. Resumption requires the complete Service Request procedure above. Uplink queues two packets. When PSRAM allocation succeeds, downlink schedules ICMP, TCP and UDP at packet boundaries with two, sixteen and four slots respectively. TCP has two turns per round. The fallback is a shared two-slot FIFO. Full queues drop packets. The following forwarding features apply only in Ethernet mode. NAPT has 64 entries. The build fixes spurious TCP resets on mapping refresh in a local copy of the pinned SDK source. Replacing the session invalidates queued traffic and clears mappings. Use an isolated test network, as an attached device has access to routed destinations.
 - The radio and rendering tasks use static 6 KiB and 4 KiB stacks in high-speed SRAM. The base packet buffers occupy 6,032 bytes of low-power RAM. Queue indices stay in high-speed SRAM. Extra queues and coding differences use 30,160 and 546,304 bytes of PSRAM respectively.
 - Signaling uses 7-byte UL grants with up to six Turbo iterations. After registration the IP profile uses 26 bytes (three PRBs, MCS 4, QPSK, up to two iterations). Downlink data uses 97 bytes (five PRBs, MCS 9, QPSK). Signaling retains 18 bytes. Blocks carry up to 23 bytes up and 94 down for PDCP. The PDCP discard timer is 1,500 ms. Two standalone UL grant opportunities remain per 80 ms. With PSRAM, a conditional grant with positive feedback is staged in internal SRAM and selected only on CRC success with further data pending. An active UE can also receive an SF1 grant prepared after SF0 staging in half-frame 15. This permits SF7 first attempts in phases 1, 3, 5, 7, 9 and 11. Phase 13 remains available for a retry. Timing advance takes precedence once per 800 ms. Downlink data can use SF4 in phases 2, 6, 10 and 14. Phase 10 is available only if a valid uplink was seen within 80 ms. The per-cycle ceilings before overhead are 1,725 B/s up and 4,700 B/s down. Scheduling gaps, timing updates, retries and packet headers reduce usable rates. Bulk traffic and HTTPS may time out. General downlink HARQ and paging are not implemented.
 - At shutdown inspect `EPS registered`, `DRB up/down` (queued uplink IP packets and fully played downlink packets), `GATEWAY input/output` (packets submitted to lwIP and enqueued for LTE), `offline`, `drops`, and `dropped`. These counters do not confirm receipt at the other endpoint. Optional `CONFIG_CHIPCELL_ECHO_PROBE` attempts one local echo request every five seconds, up to twelve. SF8 feedback is grouped by signaling, timing advance and data.
@@ -149,6 +153,8 @@ With PRACH, RAR, Ethernet, lwIP IPv4/ICMP and hardware AES enabled, `CONFIG_CHIP
 The receiver removes DC per symbol and publishes feedback immediately after CRC. After tracing the pilots and handing off the uplink, it can reuse the same buffer for the next SF4. Inspect `DATA_UL` for first attempts, `UL_CHAIN` for consecutive grants, `DATA_DL` for renders after uplink, and `EGRESS` for accepted/rejected packet counts. Divide cycle counts by 320 for microseconds.
 
 ### What has been tested
+
+**Local HTTP over the air.** With Ethernet and IP forwarding disabled, a vivo S17t on PLMN 00101 fetched the page at `http://172.16.0.1/` over B41 in a shielded test. All eight GETs returned the same 166-byte HTML body. Host elapsed time for each fresh connection, including ADB overhead, ranged from 336 to 422 ms (median 357 ms). Four more requests split across writes one second apart with a 600-byte test field also returned identical responses. HEAD returned headers only and a missing icon returned 404. These are phone-side HTTP checks using Android nc, not browser render timings.
 
 **Wired data on the standalone S31.** A shielded vivo S17t used B41, 5 MHz, a 320 MHz CPU, uplink MCS 4 and downlink MCS 9. Two boots of the same firmware broadcast for 60 seconds each. Each run used four separate HTTP/1.0 connections from the phone over LTE to a directly wired PC. The server set a TCP MSS of 480 and sent a fixed 4,096-byte pseudorandom body. Timing on the phone included connection setup and SHA-256 verification with an 18-second request timeout. Other phone traffic remained enabled.
 
