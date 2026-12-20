@@ -78,12 +78,20 @@ static bool tune(unsigned mhz)
     return locked && !rx_pll_status();
 }
 
-static unsigned last_count, last_cycles, misses;
+static unsigned last_count, last_cycles, misses, ipc_busy, ipc_recovered;
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 static bool IRAM_ATTR snapshot(uint32_t *trigger)
 {
-    if (esp_ipc_isr_stall_other_cpu_safe() != ESP_OK)
-        return false;
+    // Repeating every 10 ms can hit the same 1 ms RTOS tick indefinitely.
+    // Retry only the safe IPC acquisition, never a started capture. Use the
+    // actual trigger clock below for prediction and SFN checks.
+    if (esp_ipc_isr_stall_other_cpu_safe() != ESP_OK) {
+        ipc_busy++;
+        esp_rom_delay_us(24);
+        if (esp_ipc_isr_stall_other_cpu_safe() != ESP_OK)
+            return false;
+        ipc_recovered++;
+    }
     taskENTER_CRITICAL(&mux);
     REG_WRITE(BANK, 0xff000000u);
     __asm__ volatile("fence" ::: "memory");
@@ -129,7 +137,7 @@ static bool survey(int khz, boot_record *out, int64_t deadline)
     bool stable = false;
     float best = 0, sss = 0;
     int pci = -1;
-    misses = last_count = last_cycles = 0;
+    ipc_busy = ipc_recovered = misses = last_count = last_cycles = 0;
     bool tracked = false;
     int probes = 0, root = -1, hints = 0;
     int locked_pci = -1, failures = 0, searches = 0;
@@ -249,6 +257,7 @@ static bool survey(int khz, boot_record *out, int64_t deadline)
     }
     printf("CAL_WINDOW n=%d used=%d mad=%.1f drift=%.1f span=%.1f first_ms=%d\n",
            window.count, result.used, result.mad, result.drift, result.span, first_ms);
+    printf("CAL_IPC busy=%u recovered=%u\n", ipc_busy, ipc_recovered);
     printf("CAL_DIAG misses=%u words=%u us=%u peak=%.3f sss=%.3f pci=%d\n", misses, last_count,
            last_cycles / S31_CPU_MHZ, best, sss, pci);
     printf("CAL_RX khz=%d captures=%d tracked=%d hints=%d pss=%d pbch_attempts=%d decoded=%d used=%d "
