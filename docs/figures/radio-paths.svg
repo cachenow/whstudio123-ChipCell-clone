@@ -4,12 +4,15 @@
 <rect x="0" y="0" width="1200" height="1120" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
 <g id="heading" transform="translate(0 0)">
 <rect x="0" y="0" width="1200" height="83" rx="0" fill="#122942" stroke="none" stroke-width="1.5"/>
-<path d="M37 20 v-5 M37 62 v5 M29 28 h-5 M72 28 h5" fill="none" stroke="#80d3ee" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
-<path d="M46 20 v-5 M46 62 v5 M29 37 h-5 M72 37 h5" fill="none" stroke="#80d3ee" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
-<path d="M55 20 v-5 M55 62 v5 M29 46 h-5 M72 46 h5" fill="none" stroke="#80d3ee" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
-<path d="M64 20 v-5 M64 62 v5 M29 55 h-5 M72 55 h5" fill="none" stroke="#80d3ee" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
-<rect x="30" y="21" width="41" height="41" rx="6" fill="#122942" stroke="#80d3ee" stroke-width="2.5"/>
-<path d="M37 43 h5 l4 -11 7 19 5 -12 3 4 h4" fill="none" stroke="#8af3d1" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+<g id="chipcell" transform="translate(20 11)">
+<path d="M18 8 V4 M18 52 V56 M8 18 H4 M52 18 H56" fill="none" stroke="#84bdda" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M30 8 V4 M30 52 V56 M8 30 H4 M52 30 H56" fill="none" stroke="#84bdda" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M42 8 V4 M42 52 V56 M8 42 H4 M52 42 H56" fill="none" stroke="#84bdda" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="7" y="7" width="46" height="46" rx="8" fill="#050f38" stroke="#84bdda" stroke-width="1.7"/>
+<path d="M43 16 L40 13 H22 L12 23 V37 L22 47 H40 L43 44 L39 40 H25 L19 34 V26 L25 20 H39 Z" fill="#ffffff" stroke="#ffffff" stroke-width="0" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="32" cy="30" r="4" fill="#46f6b1"/>
+<path d="M38 24 Q45 30 38 36 M44 20 Q55 30 44 40" fill="none" stroke="#46f6b1" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
 <text x="96" y="53" font-size="30" fill="#ffffff" font-weight="700" text-anchor="start">ChipCell   /   Radio signal paths</text>
 <text x="1171" y="51" font-size="19" fill="#c7e6f6" font-weight="700" text-anchor="end">ESP32-S31   ·   LTE TDD   ·   16 Msps</text>
 </g>
