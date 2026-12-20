@@ -37,6 +37,10 @@ The demonstrated cell uses **Band 41 · 2500 MHz · 5 MHz · 25 RB · TDD config
 
 [Measurements and reproduction steps](docs/results.md) distinguish phone-side HTTP checks, board timing and offline replay. Next up on the [roadmap](ROADMAP.md) are independent replication, repeated cold boots and a longer HTTP test.
 
+## Radio research
+
+[**Mapping the ESP32-S31 TX RC filter**](docs/esp32s31-rc-filter.md) · How can the same 60/60 setting give both 12.27 and 35.69 MHz of −3 dB bandwidth? See four analyzer screens, 17 codes in two modes and a separate bit 17 test.
+
 ## Inside the firmware
 
 Start at [boot](main/main.c), follow [radio playback](main/radio.c) and [registration](main/eps.c), then see the [gateway](main/gateway.c) and [page](main/page.c). The [architecture guide](docs/architecture.md) explains how both cores share the work. This repository contains the firmware and fixed waveform tables. Offline generators, host experiments and ESP-IDF are separate.

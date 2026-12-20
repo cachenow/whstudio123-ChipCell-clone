@@ -12,6 +12,7 @@
 | 网页内容 | [main/page.c](../main/page.c) 的 `BODY` | 可把 `Welcome to ChipCell.` 换成等长的 `Welcome to MyLabLTE.`。字节数改变时，按整段 HTML 正文的新字节数同步改 `Content-Length` 和长度断言。 |
 | 用户资料 | [测试卡](usim.zh-CN.md) → [S31 的 NVS](subscriber.zh-CN.md) | 密钥不要写进源码。只更新应用可保留用户计数器。 |
 | 小区中心频率 | [radio/rf_channel.h](../radio/rf_channel.h) 的 `RF_CARRIER_MHZ` | 以整数 MHz 为单位，编译时生效。下文有例子。 |
+| 发射滤波器 | [RC 滤波器实测表](esp32s31-rc-filter.zh-CN.md) | 先核对模式，再选 12/13 号寄存器的配置码。 |
 | 校频参考信号 | [main/cal_radio.c](../main/cal_radio.c) 和 [main/startup.h](../main/startup.h) | 接收机搜索 2330.0 和 2624.6 MHz，启动时也会检查保存的参考频点。它们只用于校频。 |
 | APN 或 IP | [main/eps.c](../main/eps.c) 中的 `send_nas`、[网关](../main/gateway.c)、[承载](../main/bearer.c)、[IP 过滤](../main/ip_filter.h) | APN `babylte` 和手机地址 `172.16.0.2` 编在默认承载消息中。长度变化会影响二进制编码，地址和过滤规则也要配套。 |
 | 频段、PLMN、PCI、带宽或上下行时隙配比 | [波形表](../main/waveform/)与[固件架构](architecture.zh-CN.md) | 当前表和接入时序对应一个固定小区。要换配置，需重新生成并验证相关波形、信令及时序。离线生成器另行维护。 |

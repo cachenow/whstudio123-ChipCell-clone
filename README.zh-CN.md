@@ -37,6 +37,10 @@
 
 [实测数据与复现方法](docs/results.zh-CN.md)分别说明了手机端 HTTP 测试、板端计时和离线回放。[路线图](ROADMAP.zh-CN.md)优先安排独立复现、多次冷启动和较长时间的网页访问。
 
+## 射频研究
+
+[**ESP32-S31 发射侧 RC 滤波器实测与配置表**](docs/esp32s31-rc-filter.zh-CN.md) · 为什么同样写入 60/60，−3 dB 全宽会从 12.27 MHz 变为 35.69 MHz？四张频谱仪原图、17 档双模式实测表与 bit 17 单独对照实验。
+
 ## 源码从哪儿读？
 
 从[启动入口](main/main.c)看[射频播放](main/radio.c)和[注册](main/eps.c)，再看[网关](main/gateway.c)与[网页](main/page.c)。[架构指南](docs/architecture.zh-CN.md)说明了两个核心如何分工。仓库只包含固件和固定波形表，离线生成器、主机实验和 ESP-IDF 另行维护。

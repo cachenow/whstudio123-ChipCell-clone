@@ -34,6 +34,7 @@
 *.cfile
 *.csv
 !/partitions.csv
+!/docs/rf/matrix_bandwidth.csv
 subscriber*.json
 sim*.json
 *.zip
