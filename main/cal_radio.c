@@ -29,6 +29,7 @@ static hold_hint hint;
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "rf_profile.h"
+#include "rf_channel.h"
 #include "cpu_cycles.h"
 #include "rx_pll_cal.h"
 
@@ -270,13 +271,16 @@ static bool survey(int khz, boot_record *out, int64_t deadline, bool *clean)
             rejected++;
             continue;
         }
+        // Transfer the reference error to the carrier in 200 Hz steps.
+        // The reference frequency is in kHz and the carrier is in whole MHz.
+        const unsigned scale = RF_CENTER_HZ / 1000u / 200u;
         *out = (boot_record){.khz = khz,
                              .pci = hit.pci,
                              .rb = hit.rb,
                              .ports = hit.ports,
                              .hz10 = lroundf(result.hz * 10),
                              .spread10 = lroundf(result.span * 10),
-                             .tx = 200 * (int)roundf(result.hz * 12500 / khz)};
+                             .tx = 200 * (int)roundf(result.hz * scale / khz)};
         stable = true;
         break;
     }

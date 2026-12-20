@@ -12,7 +12,7 @@ menu "ChipCell"
         default n
         help
             Keep this disabled for receive and timing checks. Enabling it
-            allows a calibration tone and a single 2500 MHz LTE broadcast
+            allows a calibration tone and one LTE broadcast (default 2500 MHz)
             after a valid correction and successful rehearsal. Every power-on
             or external reset can start another run. The board cannot sense
             whether the RF path is isolated.
