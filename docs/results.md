@@ -4,6 +4,22 @@
 
 A complete response on the handset demonstrates end-to-end delivery. A playback counter measures local timing. Offline replay checks only the injected inputs. The runs below used different builds and should be evaluated separately.
 
+## Ten-minute continuity check · failed
+
+Firmware `27a01b4`, ESP32-S31 N16R16, 320 MHz, B41 at 2500 MHz, 5 MHz, vivo S17t with a physical test USIM. The phone was locked, LTE only, in the shielded setup. Wi-Fi and Ethernet were off. UL diagnostics and holdover were enabled. A fresh measurement at 2330 MHz gave a +11,800 Hz correction. **The phone was monitored for 600 seconds. The board did not confirm playback completion.**
+
+| Time from serial `RF_CHANNEL` | Observation |
+| --- | --- |
+| 6.461–241.419 s | 236 consecutive samples met all connection criteria, spanning about **235 seconds**. |
+| 7–227 s | The first 23 checks received the complete HTTP response with its 166-byte body. Successful requests took **392 ms** median, **1,433 ms** P95 and **2,872 ms** maximum. |
+| 237 s | First failed request, no response after about 4.1 s. The phone still reported a data connection. |
+| 242.449–599.450 s | The phone reported no service. There was no airplane-mode intervention and no spontaneous recovery during observation. |
+| After observation | No final `PLAY rf=1` or `tx_complete` arrived. Two JTAG connections reported reset cause 26 (`CPU lockup reset`). The faulting PC and stack were unavailable. The trigger remains unknown. |
+
+We sampled Android roughly once a second, requiring LTE, PLMN `00101`, PCI 42, EARFCN 39690, in-service data registration and a connected data bearer. Short gaps between samples can go undetected. Starting at second 7, every 10 seconds we checked the LTE source address, opened a fresh TCP connection if available and compared the whole response byte for byte. Of 60 scheduled checks, **23 succeeded, 12 received no data and 25 skipped sending because the LTE route was gone**. Latency includes ADB overhead. P95 is the 22nd of 23 sorted successful times.
+
+The final board timing counters are missing. Reset status cannot date the lockup. The planned higher request rate and airplane-mode reattachment runs could not start because serial communication with the board failed. The 60-second results below are from a separate earlier run.
+
 ## Local HTTP over the air
 
 With Ethernet and IP forwarding disabled, a vivo S17t on PLMN 00101 fetched the page at `http://172.16.0.1/` over B41 in a shielded test. All eight GETs returned the same 166-byte HTML body. Host elapsed time for each fresh connection, including ADB overhead, ranged from 336 to 422 ms (median 357 ms). Four more requests split across writes one second apart with a 600-byte test field also returned identical responses. HEAD returned headers only and a missing icon returned 404. These are phone-side HTTP checks using Android nc, not browser render timings.

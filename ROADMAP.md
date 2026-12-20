@@ -2,7 +2,7 @@
 
 **English** · [简体中文](ROADMAP.zh-CN.md) · [ChipCell home](README.md)
 
-The next milestone is a second person reproducing the phone demo from a clean checkout. A short successful run on one phone is our starting point. These are proposed tests, with no release dates.
+The next milestone is a second person reproducing the phone demo from a clean checkout. A short phone test succeeded. The ten-minute check lost service. These are proposed tests, with no release dates.
 
 ## Demonstrated
 
@@ -18,7 +18,7 @@ See [measurements and limitations](docs/results.md) for the conditions of each r
 - [ ] **First run.** From a clean checkout on a second board, verify TX-off boot, reference lock, protected registration and the exact page body. Record the board variant, SDK revision and build options.
 - [ ] **Browser.** Capture an actual browser load over mobile data with Wi-Fi off. Check the route and board GET counter. Publish only the page and address, with no subscriber or handset identifiers.
 - [ ] **Repeatability.** Try ten cold starts. Report calibration successes, registrations, successful first GETs and elapsed time for each stage. Include failed runs.
-- [ ] **Continuity.** Run a 10-minute test with one local request every 10 seconds. Report completed requests, worst latency, recovery time, playback gaps and any resets. Keep Ethernet results separate.
+- [ ] **Continuity.** Investigate the [first missed GET at 237 s and the subsequent lockup reset report](docs/results.md). Repeat the 10-minute run with a local request every 10 seconds. Verify all 60 responses, phone service and final playback counters.
 
 ## Experiments · unverified
 

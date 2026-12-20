@@ -32,10 +32,11 @@ The demonstrated cell uses **Band 41 · 2500 MHz · 5 MHz · 25 RB · TDD config
 | Feature | Evidence |
 | --- | --- |
 | Protected registration and local HTTP | A vivo S17t received the same 166-byte body on 8 ordinary GETs and 4 split requests in one 60-second run. The 8 ordinary requests took 336–422 ms each including ADB overhead. |
+| Ten-minute continuity check · failed | The phone reported about 235 seconds of continuous service. The first 23 page checks passed, then service was lost without recovery. See the [failure timeline](docs/results.md). |
 | Experimental Ethernet forwarding | A separate build on the Function-CoreBoard-1 with YT8531 completed 7 of 8 transfers of 4 KiB. Enabling this mode replaces the local page. |
-| Limits | One phone at a time. No voice, SMS, general paging or multi-user scheduler. Long-term continuity and other handsets remain unverified. |
+| Limits | One phone at a time. No voice, SMS, general paging or multi-user scheduler. Sustained operation has a known failure. Other handsets remain unverified. |
 
-[Measurements and reproduction steps](docs/results.md) distinguish phone-side HTTP checks, board timing and offline replay. Next up on the [roadmap](ROADMAP.md) are independent replication, repeated cold boots and a longer HTTP test.
+[Measurements and reproduction steps](docs/results.md) distinguish phone-side HTTP checks, board timing and offline replay. Next up on the [roadmap](ROADMAP.md) are diagnosing the reset, independent replication and repeated cold boots.
 
 ## Radio research
 
