@@ -7,6 +7,9 @@ project(chipcell)
 # The heap allocator reserves both RF banks. The linker must also keep
 # statically allocated data below bank A, even if the firmware grows.
 target_link_options(${CMAKE_PROJECT_NAME}.elf PRIVATE "-Wl,-T,${CMAKE_CURRENT_SOURCE_DIR}/radio/banks.ld")
+# esp_clk_cpu_freq() otherwise reads a ROM calibration word that is
+# unavailable during RF bank ownership. Keep startup on the ROM path.
+target_link_options(${CMAKE_PROJECT_NAME}.elf PRIVATE "-Wl,--wrap=esp_rom_get_cpu_ticks_per_us")
 
 if(CONFIG_CHIPCELL_ETHERNET)
     idf_component_get_property(eth_lib esp_eth COMPONENT_LIB)

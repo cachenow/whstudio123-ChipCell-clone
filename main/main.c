@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <stdio.h>
 #include "esp_cpu.h"
+#include "esp_attr.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -12,6 +13,18 @@
 #include "eps.h"
 #include "gateway.h"
 
+// cpu_cycles.h rejects frequency scaling and every other clock profile.
+// The ROM's tick calibration can be inaccessible while RF owns bank B.
+// Publish the fixed rate only after the independent timer check. In
+// particular, leave the SDK RNG and its APB wait algorithm untouched.
+static DRAM_ATTR unsigned verified_ticks;
+extern uint32_t __real_esp_rom_get_cpu_ticks_per_us(void);
+uint32_t IRAM_ATTR __wrap_esp_rom_get_cpu_ticks_per_us(void)
+{
+    unsigned ticks = __atomic_load_n(&verified_ticks, __ATOMIC_ACQUIRE);
+    return ticks ? ticks : __real_esp_rom_get_cpu_ticks_per_us();
+}
+
 static bool clock_ok(void)
 {
     int64_t begin = esp_timer_get_time(), elapsed;
@@ -22,7 +35,10 @@ static bool clock_ok(void)
     uint32_t cycles = esp_cpu_get_cycle_count() - start;
     unsigned mhz = cycles / elapsed;
     printf("ChipCell clock_mhz=%u\n", mhz);
-    return mhz + 3 >= S31_CPU_MHZ && mhz <= S31_CPU_MHZ + 3;
+    if (mhz + 3 < S31_CPU_MHZ || mhz > S31_CPU_MHZ + 3)
+        return false;
+    __atomic_store_n(&verified_ticks, S31_CPU_MHZ, __ATOMIC_RELEASE);
+    return true;
 }
 
 static const char *run(void)
