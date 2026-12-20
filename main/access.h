@@ -11,6 +11,7 @@ typedef struct {
     eps_packet down;
     unsigned offset, sn, length, last_lcid, ack[2];
     bool waiting, new_input, ready, active;
+    unsigned zero_pti;
     unsigned protected_auth, auth_header, auth_type;
     unsigned failed_stage, failed_length, auth_failure, failure_cause;
     unsigned attempts, auth, nas_ok, as_ok, recfg, registered, rejected, blocks, cycles;
@@ -105,6 +106,7 @@ static void advance_link(void)
         cell.as_ok += cell.ctx.stage == EPS_RECONFIG;
         cell.recfg += cell.ctx.stage == EPS_ACCEPT;
         cell.registered += cell.ctx.stage == EPS_REGISTERED;
+        cell.zero_pti += cell.ctx.stage == EPS_REGISTERED && cell.ctx.unassigned;
 #ifdef CONFIG_CHIPCELL_IP
         if (cell.ctx.stage == EPS_REGISTERED)
             drb_start(cell.ctx.keys.up_enc);

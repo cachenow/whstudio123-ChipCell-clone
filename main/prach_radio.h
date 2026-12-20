@@ -161,8 +161,9 @@ static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
     // Registered DRB1: listen in phases 3 and 7. Phase 11 belongs to
     // access, phase 15 to SIB2. Never overwrite a response or retry.
     if (ra.refresh && !ra.msg3_due && !ra.pending && !ra.ul_due &&
-        rar_opportunity(h) && grant_half(h) == h && h + 5 < halves)
+        rar_opportunity(h) && grant_half(h) == h && h + 5 < halves) {
         return SF7_SR;
+    }
 #endif
     // Sample alternate SR occasions, never the SIB2 staging window.
     // SF1 in h+1 grants SF7 in h+2, PHICH follows in h+3.
@@ -425,6 +426,7 @@ static bool ra_finish(bool rf)
            cell.attempts, cell.auth, cell.nas_ok, cell.as_ok, cell.recfg, cell.registered, cell.rejected,
            cell.blocks, cell.cycles);
     printf("EPS_AUTH envelope=%u header=%u type=%u\n", cell.protected_auth, cell.auth_header, cell.auth_type);
+    printf("EPS_CHECK site=%s unassigned=%u\n", eps_failure(), cell.zero_pti);
     printf("EPS_REPORT failed_stage=%u bytes=%u auth_failure=%u cause=%u\n",
            cell.failed_stage, cell.failed_length, cell.auth_failure, cell.failure_cause);
     printf("LINK direct=%u refresh=%u skipped=%u active=%u\n", ra.direct, ra.advances, ra.ta_skip,

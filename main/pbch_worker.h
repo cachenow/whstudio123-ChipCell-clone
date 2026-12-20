@@ -126,6 +126,7 @@ static void process_ul(unsigned half)
         unsigned cycles = esp_cpu_get_cycle_count() - start;
         if (cycles > ra.ul_max)
             ra.ul_max = cycles;
+        trace_pusch(half, &r, round, more);
         drb_deliver();
         __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
         return;

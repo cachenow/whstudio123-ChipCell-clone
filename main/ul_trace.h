@@ -3,7 +3,7 @@
 // Never retain MAC, subscriber data or data symbols. Keep one failed pilot pair.
 #ifdef CONFIG_CHIPCELL_UL_TRACE
 // Frequent empty Msg3 windows must not evict actual access traffic.
-enum { TRACE_DEPTH = 128, TRACE_EMPTY = 32 };
+enum { TRACE_DEPTH = 128 };
 typedef struct {
     uint32_t half, power;
     uint16_t score, clip, sn, bytes;
@@ -13,7 +13,7 @@ static struct {
     ul_event events[TRACE_DEPTH];
     uint32_t pilot[2][128];
 } ul_log __attribute__((section(".rtc.bss"), aligned(16)));
-static unsigned empty_head, ul_head, pilot_half, pilot_priority, ul_clip;
+static unsigned empty_head, ul_head, early_head, pilot_half, pilot_priority, ul_clip;
 
 static void trace_adc(const volatile uint32_t *b)
 {
@@ -40,12 +40,16 @@ static void trace_pusch(unsigned half, const msg3_result *r, unsigned round, uns
             si += i;
             sq += q;
         }
-    unsigned index = round >= 4 && !r->crc_ok
-                         ? empty_head++ % TRACE_EMPTY
-                         : TRACE_EMPTY + ul_head++ % (TRACE_DEPTH - TRACE_EMPTY);
-    ul_log.events[index] = (ul_event){
-        half, power / 256, r->pilot_score, ul_clip, ra.rx.sn, ra.rx.bytes,
-        round, r->iterations, r->crc_ok, result, cell.ctx.stage, 0, 255, 255};
+    unsigned index;
+    if (round >= 4 && !r->crc_ok)
+        index = empty_head++ % 16;
+    else if (cell.ctx.stage == EPS_REGISTERED && early_head < 48)
+        index = 16 + early_head++;
+    else
+        index = 64 + ul_head++ % 64;
+    ul_log.events[index] =
+        (ul_event){half,          power / 256, r->pilot_score, ul_clip,        ra.rx.sn, ra.rx.bytes, round,
+                   r->iterations, r->crc_ok,   result,         cell.ctx.stage, 0,        255,         255};
     first_ul m;
     if (round < 4 && r->crc_ok && first_ul_parse(r->mac, &m)) {
         ul_event *e = &ul_log.events[index];
@@ -70,16 +74,18 @@ static void trace_events(unsigned start, unsigned size, unsigned head)
 {
     for (unsigned j = head > size ? head - size : 0; j < head; j++) {
         const ul_event *e = &ul_log.events[start + j % size];
-        printf("UL_TRACE h=%u round=%u power=%u clip=%u score=%u iter=%u crc=%u sn=%u bytes=%u result=%u stage=%u lc=%u ack=%u bsr=%u\n",
-               (unsigned)e->half, e->round, (unsigned)e->power, e->clip, e->score, e->iters, e->crc,
-               e->sn, e->bytes, e->result, e->stage, e->lcid, e->ack, e->bsr);
+        printf("UL_TRACE h=%u round=%u power=%u clip=%u score=%u iter=%u crc=%u sn=%u bytes=%u result=%u "
+               "stage=%u lc=%u ack=%u bsr=%u\n",
+               (unsigned)e->half, e->round, (unsigned)e->power, e->clip, e->score, e->iters, e->crc, e->sn,
+               e->bytes, e->result, e->stage, e->lcid, e->ack, e->bsr);
     }
 }
 
 static void trace_dump(void)
 {
-    trace_events(0, TRACE_EMPTY, empty_head);
-    trace_events(TRACE_EMPTY, TRACE_DEPTH - TRACE_EMPTY, ul_head);
+    trace_events(0, 16, empty_head);
+    trace_events(16, 48, early_head);
+    trace_events(64, 64, ul_head);
     if (pilot_half)
         for (unsigned n = 0; n < 2; n++)
             for (unsigned j = 0; j < 128; j += 8) {
@@ -88,7 +94,7 @@ static void trace_dump(void)
                     printf("%08x", (unsigned)ul_log.pilot[n][j + k]);
                 putchar('\n');
             }
-    empty_head = ul_head = pilot_half = pilot_priority = 0;
+    early_head = empty_head = ul_head = pilot_half = pilot_priority = 0;
 }
 #else
 #define trace_adc(b) ((void)0)

@@ -125,41 +125,38 @@ static bool cipher(const uint8_t *key, unsigned count, unsigned bearer, bool dl,
 }
 
 // TS 36.331 DLInformationTransfer and RRCConnectionReconfiguration-r8.
-// Both profiles put NAS at bit offset 21 or 29. Fixed tail configures
+// DLInformationTransfer puts NAS at bit offset 21. The fixed RRC message configures
 // SRB2 and DRB1 (EBI 5, LCID 3, UM 10 bit, PDCP 7 bit, LCG1).
 static bool send_rrc(eps_context *c, eps_packet *out, const uint8_t *nas, unsigned len)
 {
     uint8_t *p = out->p;
     unsigned n = 1;
-    bool secure = c->stage == EPS_AS || c->stage == EPS_RECONFIG;
+    bool secure = c->stage >= EPS_AS;
     p[0] = c->dl;
     if (c->stage == EPS_AS) {
         const uint8_t smc[] = {0x32, 0x02, 0x20};
         memcpy(p + n, smc, 3);
         n += 3;
+    } else if (c->stage == EPS_RECONFIG) {
+        // Standalone DRB setup. Wait for protected RRC completion
+        // before sending NAS so the two responses cannot overlap.
+        static const uint8_t setup[] = {0x24, 0x02, 0x30, 0x3e, 0x0f, 0xa8, 0x17, 0x87, 0x50, 0x70, 0xe5};
+        memcpy(p + n, setup, sizeof setup);
+        n += sizeof setup;
     } else {
-        bool drb = c->stage == EPS_RECONFIG;
-        p[n++] = drb ? 0x24 : 0x08;
-        if (drb)
-            p[n++] = 0x06;
+        p[n++] = 0x08;
         p[n++] = len >> 5;
         p[n] = len << 3;
         for (unsigned i = 0; i < len; i++) {
             p[n++] |= nas[i] >> 5;
             p[n] = nas[i] << 3;
         }
-        if (drb) {
-            p[n] |= 3;
-            const uint8_t config[] = {0x03, 0xe0, 0xfa, 0x80, 0x43, 0xa8, 0x38, 0x72, 0x80};
-            memcpy(p + n + 1, config, sizeof config);
-            n += sizeof config;
-        }
         n++;
     }
     memset(p + n, 0, 4);
     if (secure && !protect(c->keys.rrc_int, c->dl, 0, true, p, n, p + n))
         return false;
-    if (c->stage == EPS_RECONFIG && !cipher(c->keys.rrc_enc, c->dl, 0, true, p + 1, n + 3))
+    if (c->stage >= EPS_RECONFIG && !cipher(c->keys.rrc_enc, c->dl, 0, true, p + 1, n + 3))
         return false;
     c->dl++;
     out->len = n + 4;
@@ -175,6 +172,7 @@ static bool accept_request(eps_context *c, const uint8_t id[8], const uint8_t *p
     }
     if (n < 21 || p[0] != 7 || p[1] != 0x41 || ((p[2] & 7) != 1 && (p[2] & 7) != 2))
         return false;
+    c->combined = (p[2] & 7) == 2;
     // A local GUTI can select our sole test profile, never an arbitrary IMSI.
     const uint8_t local[] = {0xf6, 0, 0xf1, 0x10};
     if (!((p[3] == 8 && equal(id, p + 4, 8)) || (p[3] == 11 && !memcmp(p + 4, local, 4))))
@@ -193,6 +191,7 @@ static bool accept_request(eps_context *c, const uint8_t id[8], const uint8_t *p
         ((p[off + 3] & 0x70) != 0x10 && (p[off + 3] & 0x70) != 0x30))
         return false;
     c->pti = p[off + 1];
+    c->dual_stack = (p[off + 3] & 0x70) == 0x30;
     // MS network capability can supply the legacy GEA bits for the replay.
     off += esm;
     while (off < n) {
@@ -237,8 +236,8 @@ bool eps_begin(eps_context *c, const uint8_t id[8], eps_vector *once, const uint
 }
 static bool send_nas(eps_context *c, eps_packet *out)
 {
-    bool accept = c->stage == EPS_RECONFIG;
-    uint8_t nas[64] = {accept ? 0x27 : 0x37, 0, 0, 0, 0, accept, 7, 0x5d, 0x22, 0, c->len};
+    bool accept = c->stage == EPS_ACCEPT;
+    uint8_t nas[72] = {accept ? 0x27 : 0x37, 0, 0, 0, 0, accept, 7, 0x5d, 0x22, 0, c->len};
     unsigned n = 11 + c->len;
     if (!accept)
         memcpy(nas + 11, c->caps, c->len);
@@ -249,6 +248,10 @@ static bool send_nas(eps_context *c, eps_packet *out)
                                 'b', 'y',  'l',  't',    'e',  5, 1, 172,  16,   0,   2};
         memcpy(nas + 6, body, sizeof body);
         n = 6 + sizeof body;
+        if (c->dual_stack) {
+            nas[n++] = 0x58;
+            nas[n++] = 50; // PDN type IPv4 only allowed
+        }
 #ifdef CONFIG_CHIPCELL_IP
         // PCO, IPv4 DNS server address (0x000d), network byte order.
         uint32_t dns = gateway_dns();
@@ -257,9 +260,21 @@ static bool send_nas(eps_context *c, eps_packet *out)
             memcpy(nas + n, pco, sizeof pco);
             memcpy(nas + n + sizeof pco, &dns, 4);
             n += 10;
-            nas[6 + 12] += 10;
         }
 #endif
+        nas[6 + 12] = n - (6 + 13);
+        // Allocate a new local temporary identity on successful AKA.
+        // Single UE, MME group 1, MME code 1. Never restore an old key.
+        const uint8_t guti[] = {0x50, 11, 0xf6, 0, 0xf1, 0x10, 0, 1, 1};
+        memcpy(nas + n, guti, sizeof guti);
+        n += sizeof guti;
+        memcpy(nas + n, c->keys.rand + 12, 4);
+        nas[n] &= 0x7f;
+        n += 4;
+        if (c->combined) {
+            nas[n++] = 0x53;
+            nas[n++] = 18; // CS domain not available
+        }
         if (!cipher(c->keys.enc, 1, 0, true, nas + 6, n - 6))
             return false;
     }
@@ -268,19 +283,26 @@ static bool send_nas(eps_context *c, eps_packet *out)
 
 // Accept only the expected PDCP COUNT and matching transaction. No NAS
 // success until both reconfiguration and the protected EBI 5 accept arrive.
+static const char *last_failure = "none";
+const char *eps_failure(void) { return last_failure; }
+static bool fail_at(const char *site)
+{
+    last_failure = site;
+    return false;
+}
 static bool receive(eps_context *c, unsigned lcid, uint8_t *p, unsigned n, eps_packet *out)
 {
     bool srb2 = lcid == 2;
     unsigned count = srb2 ? 0 : c->ul;
     if ((lcid != 1 && !srb2) || (srb2 && c->stage != EPS_ACCEPT) || n < 7 || n > 112 || p[0] != count)
-        return false;
+        return fail_at("pdcp_header");
     if (c->stage >= EPS_RECONFIG && !cipher(c->keys.rrc_enc, count, lcid - 1, false, p + 1, n - 1))
-        return false;
+        return fail_at("pdcp_cipher");
     if (c->stage >= EPS_AS) {
         if (!protect(c->keys.rrc_int, count, lcid - 1, false, p, n - 4, p + n - 4))
-            return false;
+            return fail_at("pdcp_integrity");
     } else if (memcmp(p + n - 4, "\0\0\0\0", 4))
-        return false;
+        return fail_at("pdcp_trailer");
     if (!srb2)
         c->ul++;
     p++;
@@ -288,38 +310,57 @@ static bool receive(eps_context *c, unsigned lcid, uint8_t *p, unsigned n, eps_p
     if (c->stage == EPS_AS || c->stage == EPS_RECONFIG) {
         bool as = c->stage == EPS_AS;
         if (n != 2 || p[0] != (as ? 0x2a : 0x14) || p[1])
-            return false;
+            return fail_at("rrc_complete");
         c->stage = as ? EPS_RECONFIG : EPS_ACCEPT;
-        return !as || send_nas(c, out);
+        return as ? send_rrc(c, out, NULL, 0) : send_nas(c, out);
     }
     if (n < 4 || p[0] != 0x48 || (p[1] & 0xf0) || (p[n - 1] & 31))
-        return false;
+        return fail_at("ul_info");
     unsigned len = (p[1] << 3) | (p[2] >> 5);
     if (len + 3 != n)
-        return false;
+        return fail_at("ul_length");
     for (unsigned i = 0; i < len; i++)
         p[i] = (p[i + 2] << 3) | (p[i + 3] >> 5);
     if (c->stage == EPS_AUTH) {
+        // A UE with a previous context can send the fresh AKA response
+        // under its old integrity-only envelope. Do not import that
+        // context or its COUNT. Only a complete fresh challenge response
+        // can advance to establishment of new NAS security.
+        if (len == 17 && p[0] == 0x17) {
+            p += 6;
+            len -= 6;
+        }
         if (len != 11 || p[0] != 7 || p[1] != 0x53 || p[2] != 8 || !equal(p + 3, c->keys.res, 8))
-            return false;
+            return fail_at("auth_response");
         eps_wipe(c->keys.res, 8);
         c->stage = EPS_NAS;
         return send_nas(c, out);
     }
     bool final = c->stage == EPS_ACCEPT;
-    if (len < 8 || p[0] != (final ? 0x27 : 0x47) || p[5] != final ||
-        !protect(c->keys.integ, final, 0, false, p + 5, len - 5, p + 1) ||
-        !cipher(c->keys.enc, final, 0, false, p + 6, len - 6) || p[6] != 7)
-        return false;
+    if (len < 8 || p[0] != (final ? 0x27 : 0x47))
+        return fail_at("nas_header");
+    if (p[5] != final)
+        return fail_at("nas_count");
+    if (!protect(c->keys.integ, final, 0, false, p + 5, len - 5, p + 1))
+        return fail_at("nas_integrity");
+    if (!cipher(c->keys.enc, final, 0, false, p + 6, len - 6) || p[6] != 7)
+        return fail_at("nas_cipher");
     if (!final) {
         if (len != 8 || p[7] != 0x5e)
-            return false;
+            return fail_at("nas_complete");
         c->stage = EPS_AS;
         return send_rrc(c, out, NULL, 0);
     }
-    if (len < 13 || p[7] != 0x43 || p[8] * 256u + p[9] != len - 10 || p[10] != 0x52 || p[11] != c->pti ||
-        p[12] != 0xc2)
-        return false;
+    if (len < 13 || p[7] != 0x43 || p[8] * 256u + p[9] != len - 10)
+        return fail_at("attach_length");
+    if (p[10] != 0x52 || p[12] != 0xc2)
+        return fail_at("bearer_accept");
+    // The PDN transaction has ended. The sole pending default bearer
+    // is identified by EBI 5. Some UEs return "unassigned" in the ESM
+    // accept. Reject a conflicting explicit PTI, including reserved 255.
+    if (p[11] && p[11] != c->pti)
+        return fail_at("bearer_pti");
+    c->unassigned = !p[11];
     c->stage = EPS_REGISTERED;
     return true;
 }

@@ -16,6 +16,7 @@ typedef struct {
     eps_vector keys;
     enum eps_stage stage;
     uint8_t caps[5], len, pti, ul, dl;
+    bool combined, dual_stack, unassigned;
 } eps_context;
 
 typedef struct {
@@ -27,6 +28,7 @@ void eps_wipe(void *p, unsigned n);
 bool eps_generate(eps_vector *v, const eps_sim *sim, uint64_t sqn, const uint8_t rand[16]);
 bool eps_begin(eps_context *c, const uint8_t identity[8], eps_vector *once, const uint8_t *nas, unsigned len,
                eps_packet *out);
+const char *eps_failure(void);
 bool eps_next(eps_context *c, unsigned bearer, uint8_t *pdcp, unsigned len, eps_packet *out);
 unsigned eps_prepare(void);
 void eps_close(void);
