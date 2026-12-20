@@ -2,6 +2,8 @@
 
 **English** · [简体中文](getting-started.zh-CN.md) · [ChipCell home](../README.md)
 
+**Pick one build.** For a board-only check, choose the basic configuration. For a phone, start with N16R16 and leave TX off. Run only one of the two `set-target` commands. For page text, frequency or Ethernet, see [what to change](settings.md).
+
 ## Build
 
 Use an ESP32-S31 with 16 MiB of flash and a 40 MHz reference. Optional Ethernet support targets the Function-CoreBoard-1 with a YT8531 PHY. This project uses private PHY interfaces, so use the tested [ESP-IDF revision](https://github.com/espressif/esp-idf/tree/624ded6069c4399e190d62b39ea67d2789ea496f).
@@ -48,9 +50,9 @@ idf.py --preview -p /dev/ttyACM0 flash monitor
 
 ## Phone demo in an isolated enclosure
 
-With TX still off, complete [first-time provisioning](subscriber.md) and return to the repository root. Use a Band 41 phone and select the test SIM for mobile data. If the phone needs a manual APN, enter `babylte` and select IPv4.
+With TX still off, [prepare the physical test USIM](usim.md), then [provision the S31](subscriber.md) with the same profile and return to the repository root. Use a Band 41 phone and select the test SIM for mobile data. If the phone needs a manual APN, enter `babylte` and select IPv4.
 
-**Continue only in an authorized, RF-isolated lab.** Enclose the phone and board and isolate the reference feed from the transmit path. Flashing, powering up or resetting a TX build can trigger a calibration tone and a 2500 MHz broadcast. The board cannot detect shielding. Disconnect power before opening the enclosure.
+**Continue only in an authorized, RF-isolated lab.** Enclose the phone and board and isolate the reference feed from the transmit path. Flashing, powering up or resetting a TX build can trigger a calibration tone and an LTE broadcast (default 2500 MHz). The board cannot detect shielding. Disconnect power before opening the enclosure.
 
 In `idf.py --preview menuconfig`, check these **ChipCell** options. Settings persist in the local `sdkconfig`.
 

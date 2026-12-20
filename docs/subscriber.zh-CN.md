@@ -1,6 +1,8 @@
-# 配置一张测试卡
+# 在 S31 上配置测试用户
 
 [English](subscriber.md) · **简体中文** · [ChipCell 首页](../README.zh-CN.md)
+
+先看[实体卡写卡指南](usim.zh-CN.md)或[eSIM 兼容性](interop.zh-CN.md)。本页是板端步骤。
 
 仅接收时跳过本页。手机演示需要你自己的实验 USIM 和发卡方提供的配套参数。下面的步骤只配置 S31，不会改写 SIM 卡。板上的 NVS **未加密**，请妥善保管板子、配置文件和串口日志。
 
@@ -13,7 +15,38 @@
 
 ## 离线生成 NVS 镜像
 
-在已加载 ESP-IDF 的终端中，于仓库外创建仅自己可访问的目录。在该目录将以下模板保存为 `subscriber.csv`，在本地编辑器里替换两个占位符。请勿将密钥放入命令参数或终端历史。
+在已加载 ESP-IDF 的终端中，进入仓库外的空白私有目录。自动生成和手工填写二选一。密钥不要出现在命令参数、终端历史或截图中。
+
+### 方法一 · 让 Python 排好字节
+
+在该目录将以下内容另存为 `prepare.py`，在本地交互终端运行 `python prepare.py`。按提示输入测试用户的四个值，输入不回显。脚本检查格式并新建 `subscriber.csv`，已有同名文件时停止。它无法检查密钥是否与卡相符。完成后跳到“生成分区镜像”。
+
+```python
+import os, re
+from getpass import getpass
+
+def field(prompt, pattern):
+    value = getpass(prompt)
+    if not re.fullmatch(pattern, value):
+        raise SystemExit("Invalid field")
+    return value
+
+imsi = field("IMSI: ", r"00101[0-9]{10}")
+k = field("K: ", r"[0-9a-fA-F]{32}")
+opc = field("OPc: ", r"[0-9a-fA-F]{32}")
+sqn = int(field("Next SQN (decimal): ", r"[0-9]{1,15}"))
+if sqn >= (1 << 48) - 256:
+    raise SystemExit("SQN out of range")
+identity = imsi[0] + "9" + "".join(imsi[i+1] + imsi[i] for i in range(1, 15, 2))
+os.umask(0o077)
+with open("subscriber.csv", "x", encoding="ascii") as out:
+    out.write("key,type,encoding,value\nchipcell,namespace,,\n")
+    out.write(f"subscriber,data,hex2bin,{identity}{k}{opc}\nsqn,data,u64,{sqn}\n")
+```
+
+### 方法二 · 手工填写
+
+将以下模板保存为 `subscriber.csv`，在本地替换两个占位符。以虚构的 IMSI `001010000000001` 为例，前 8 字节应为 `09 10 10 00 00 00 00 10`。
 
 ```csv
 key,type,encoding,value
@@ -29,7 +62,11 @@ sqn,data,u64,<NEXT_SQN_DECIMAL>
 | 最后 16 字节 | 原始字节顺序的 OPc |
 | `sqn` | 独立的十进制无符号整数，小于 2⁴⁸ − 256。每次广播前预留 256 个序号。 |
 
-将前三段拼成恰好 80 个十六进制字符，不加空格和前缀。对应代码见 [NVS 读取](../main/subscriber.c)和[配置结构](../main/eps.h)。在私有目录中使用 ESP-IDF 自带的生成工具。
+将前三段拼成恰好 80 个十六进制字符，不加空格和前缀。对应代码见 [NVS 读取](../main/subscriber.c)和[配置结构](../main/eps.h)。
+
+## 生成分区镜像
+
+在私有目录中使用 ESP-IDF 自带的生成工具。
 
 ```sh
 umask 077

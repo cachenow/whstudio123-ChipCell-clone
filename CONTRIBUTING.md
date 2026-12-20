@@ -4,6 +4,8 @@
 
 Start with the [receive-only build](docs/getting-started.md). You can check compilation, capture timing and calibration without a test SIM. Hardware transmission is optional and requires an authorized, RF-isolated setup.
 
+Choose a reproducible experiment from the [roadmap](ROADMAP.md). Check the [settings guide](docs/settings.md) before changing a parameter.
+
 ## Report a result
 
 Include the ChipCell commit, ESP-IDF revision, board and memory configuration, oscillator, enabled ChipCell options and the expected and observed behavior. State whether you used a host test, a TX-off rehearsal or a real phone. For example, a useful HTTP report lists the number of complete responses, attempts, timeouts, test duration and bearer restorations.
