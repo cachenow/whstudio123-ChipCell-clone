@@ -26,6 +26,8 @@ With Ethernet and IP forwarding disabled, a vivo S17t on PLMN 00101 fetched the 
 
 During the same 60-second run, the board logged one protected registration, 12 GETs, one HEAD and no bearer restoration. It played all 12,000 half-frames. The downlink TCP queue accepted 52 packets and rejected none. The gateway declined 187 non-local packets. This was one short run on one handset.
 
+The same run logged 2,286 CRC passes in 2,368 first attempts on the registered uplink data channel (96.5%). At 320 MHz, the maximum delay from the scheduled trigger to the cycle count immediately after [writing PLAY](../main/radio.c) was 135 cycles (0.422 µs). This measures local software timing. RF output timing would require an external measurement. The longest half-frame preparation took 651,199 of 878,080 budgeted cycles (2.035 of 2.744 ms).
+
 ### Reproduce a single request with Android
 
 Follow the [phone demo](getting-started.md). With Wi-Fi off and USB debugging authorized, run the first command and check for `src 172.16.0.2`. Run the second during the broadcast. This uses Android’s `nc` utility. Options can vary across builds.
