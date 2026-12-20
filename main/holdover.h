@@ -11,6 +11,30 @@ typedef struct {
     boot_record ref;
 } holdover;
 
+// Short windows can veto a saved correction, never create one. Express
+// both reference channels at the TX carrier before comparing their bounds.
+typedef struct {
+    unsigned n;
+    float lo, hi;
+} hold_hint;
+static inline void hold_observe(hold_hint *s, int khz, float hz)
+{
+    float tx = hz * (RF_CENTER_HZ / 1000u) / khz;
+    if (!s->n || tx < s->lo)
+        s->lo = tx;
+    if (!s->n || tx > s->hi)
+        s->hi = tx;
+    s->n++;
+}
+static inline bool hold_agrees(const hold_hint *s, int tx)
+{
+    // Same 0.2 ppm span bound as fresh calibration, plus half a
+    // 200 Hz correction step when comparing against the stored value.
+    float span = RF_CENTER_HZ * .2e-6f;
+    return !s->n || (s->hi - s->lo <= span && s->lo >= tx - span - 100 &&
+                     s->hi <= tx + span + 100);
+}
+
 static inline bool hold_valid(const holdover *h)
 {
     boot_record r = h->ref;

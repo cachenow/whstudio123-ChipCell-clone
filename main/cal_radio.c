@@ -22,6 +22,7 @@
 #ifdef CONFIG_CHIPCELL_HOLDOVER
 #include "holdover.h"
 #include "nvs.h"
+static hold_hint hint;
 #endif
 #include "soc/soc.h"
 #include "soc/hp_system_reg.h"
@@ -222,6 +223,8 @@ static bool survey(int khz, boot_record *out, int64_t deadline, bool *clean)
         pss += hit.pss_found;
         pbch += hit.pbch_attempted;
         if (!ok || !cal_add(&window, &(observation){ticks, hit})) {
+            if (ok)
+                prior = false; // CRC-valid but inconsistent identity or frame timing
             // PSS repeats every 5 ms. A strong peak gives timing and root
             // even when SSS is ambiguous. Alternate the two half-frames
             // before resuming the sweep. Only a CRC-valid MIB can lock.
@@ -246,6 +249,9 @@ static bool survey(int khz, boot_record *out, int64_t deadline, bool *clean)
         if (decoded == 0)
             first_ms = (int)((esp_timer_get_time() - started) / 1000);
         decoded++;
+#ifdef CONFIG_CHIPCELL_HOLDOVER
+        hold_observe(&hint, khz, hit.hz);
+#endif
         failures = 0;
         probes = 0;
         root = hit.pci % 3;
@@ -284,14 +290,13 @@ static bool survey(int khz, boot_record *out, int64_t deadline, bool *clean)
            "rejected_windows=%d max_dsp_us=%u reacquire=%d ms=%u\n",
            khz, good, tracking, hints, pss, pbch, decoded, result.used, rejected, peak / S31_CPU_MHZ,
            searches, (unsigned)((esp_timer_get_time() - started) / 1000));
-    // Missing or contradictory observations must not mask ADC, PLL
-    // or bounds failures. A partial lock needs a new measurement.
-    *clean = prior && good >= 4 && !misses && !decoded && !rx_pll_status();
+    // A full window that failed stability checks must not fall back.
+    *clean = prior && good >= 4 && !misses && !rejected && decoded < CAL_MIN && !rx_pll_status();
     return stable;
 }
 
 // One-shot software restart separates the RX-only PHY session from the
-// original TX initialization. Nothing persisted to NVS or the factory image.
+// original TX initialization. The one-shot arm flag lives only in RTC RAM.
 static RTC_NOINIT_ATTR boot_record pending;
 enum boot_path cal_resume(boot_record *out)
 {
@@ -328,6 +333,10 @@ static bool saved_reference(boot_record *r, bool fresh)
     } else {
         if (!found)
             goto done;
+        if (!hold_agrees(&hint, h.ref.tx)) {
+            printf("CAL_CONFLICT n=%u lo=%.1f hi=%.1f cached=%d\n", hint.n, hint.lo, hint.hi, h.ref.tx);
+            goto done;
+        }
         h.used++;
     }
     if (nvs_set_blob(n, "ref_v1", &h, sizeof h) != ESP_OK || nvs_commit(n) != ESP_OK)
@@ -340,7 +349,8 @@ static bool saved_reference(boot_record *r, bool fresh)
          boot_check(&check.ref) == h.ref.check;
     if (ok && !fresh) {
         *r = h.ref;
-        printf("CAL_HOLDOVER use=%u limit=%u tx_hz=%d age=unknown\n", (unsigned)h.used, HOLD_LIMIT, r->tx);
+        printf("CAL_HOLDOVER use=%u limit=%u tx_hz=%d age=unknown hints=%u\n",
+               (unsigned)h.used, HOLD_LIMIT, r->tx, hint.n);
     }
 done:
     nvs_close(n);
@@ -366,6 +376,9 @@ bool calibrate(void)
     esp_phy_test_start_stop(0);
     cal_init();
     boot_record record = {0};
+#ifdef CONFIG_CHIPCELL_HOLDOVER
+    hint = (hold_hint){0};
+#endif
     int64_t started = esp_timer_get_time(), deadline = started + 8000000;
     bool clean = true;
     bool ok = survey(2330000, &record, deadline, &clean) ||
