@@ -1,10 +1,11 @@
 menu "ChipCell"
     config CHIPCELL_ETHERNET
-        bool "Wired IPv4 uplink on the Function-CoreBoard-1 (YT8531)"
-        default y
+        bool "Experimental Ethernet uplink instead of the local HTTP page (YT8531)"
+        default n
         help
-            Start RGMII Ethernet and a DHCP client. Disable this on boards
-            with a different PHY or pin assignment.
+            Leave off to serve http://172.16.0.1/ directly over LTE.
+            Enable RGMII and DHCP on the Function-CoreBoard-1 for IPv4
+            forwarding instead. Performance and stability are experimental.
 
     config CHIPCELL_SHIELDED_TX
         bool "Enable a single timed broadcast on boot (shielded lab only)"
@@ -43,6 +44,7 @@ menu "ChipCell"
 
     config CHIPCELL_PRACH
         bool "Listen for LTE random access preambles in odd radio frames"
+        default y if CHIPCELL_SHIELDED_TX
         default n
         help
             Rehearse ADC timing, bank restoration and correlation in dry
@@ -52,6 +54,7 @@ menu "ChipCell"
     config CHIPCELL_RAR
         bool "Single-UE access and provisioned EPS lab exchange"
         depends on CHIPCELL_PRACH
+        default y if CHIPCELL_SHIELDED_TX
         default n
         help
             Enable a single-user, fixed-grant random access response.
@@ -71,14 +74,14 @@ menu "ChipCell"
             UL-SCH block in low-power SRAM. Print only after RF shutdown.
 
     config CHIPCELL_IP
-        bool "Single-user IPv4 bearer and Ethernet NAPT"
-        depends on CHIPCELL_RAR && CHIPCELL_ETHERNET && LWIP_IPV4 && LWIP_ICMP && MBEDTLS_HARDWARE_AES
-        select LWIP_IP_FORWARD
-        select LWIP_IPV4_NAPT
+        bool "Single-user IPv4 bearer"
+        depends on CHIPCELL_RAR && LWIP_IPV4 && LWIP_ICMP && MBEDTLS_HARDWARE_AES
+        select LWIP_IP_FORWARD if CHIPCELL_ETHERNET
+        select LWIP_IPV4_NAPT if CHIPCELL_ETHERNET
         default y
         help
             Enable DRB1 after protected registration. Reserve 172.16.0.0/30
-            for LTE. Use a dedicated isolated Ethernet uplink with DHCP.
+            for LTE. By default the board serves a local page without a cable.
             This does not enable RF transmission.
 
     config CHIPCELL_ECHO_PROBE

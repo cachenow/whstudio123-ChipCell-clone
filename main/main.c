@@ -10,6 +10,7 @@
 #include "replay.h"
 #include "startup.h"
 #include "ethernet.h"
+#include "esp_netif.h"
 #include "eps.h"
 #include "gateway.h"
 
@@ -114,6 +115,12 @@ void app_main(void)
         puts("ChipCell state=ethernet_failed rf=off");
         return;
 #endif
+    }
+#elif defined(CONFIG_CHIPCELL_IP)
+    // No Ethernet driver or DHCP. The LTE interface still needs tcpip_thread.
+    if (esp_netif_init() != ESP_OK) {
+        puts("ChipCell state=netif_failed rf=off");
+        return;
     }
 #endif
     // The IDF heap can place a task stack in slow LP RAM. Reserve both

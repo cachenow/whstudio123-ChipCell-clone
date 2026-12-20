@@ -2,10 +2,14 @@
 #include "gateway.h"
 #include "bearer.h"
 #include "lwip/ip4.h"
+#ifdef CONFIG_CHIPCELL_ETHERNET
 #include "lwip/lwip_napt.h"
+#include "lwip/dns.h"
+#else
+#include "page.h"
+#endif
 #include "lwip/tcpip.h"
 #include "lwip/timeouts.h"
-#include "lwip/dns.h"
 #include "esp_heap_caps.h"
 #include <stdio.h>
 #include <string.h>
@@ -147,7 +151,11 @@ static bool activate(void)
         return false;
     netif_set_link_up(&lte);
     netif_set_up(&lte);
+#ifdef CONFIG_CHIPCELL_ETHERNET
     if (!ip_napt_enable_netif(&lte, 1)) {
+#else
+    if (!page_start(&lte)) {
+#endif
         netif_remove(&lte);
         return false;
     }
@@ -158,7 +166,11 @@ static bool activate(void)
 static void deactivate(void)
 {
     if (current & 1) {
+#ifdef CONFIG_CHIPCELL_ETHERNET
         ip_napt_enable_netif(&lte, 0);
+#else
+        page_stop();
+#endif
         netif_remove(&lte);
     }
     current = 0;
@@ -196,9 +208,11 @@ static void probe_phone(void)
 
 static void pump(void *unused)
 {
+#ifdef CONFIG_CHIPCELL_ETHERNET
     // DHCP can finish between the end of rehearsal and Attach Accept.
     const ip_addr_t *server = dns_getserver(0);
     STORE(dns4, server && IP_IS_V4(server) ? ip4_addr_get_u32(ip_2_ip4(server)) : 0);
+#endif
     unsigned g = LOAD(epoch);
     if (g != current) {
         deactivate();
@@ -215,12 +229,17 @@ static void pump(void *unused)
         if (s && current == LOAD(epoch)) {
             // Always reserve Ethernet headroom, even for a local ICMP echo.
             bool local = !memcmp(s->bytes + 16, "\xac\x10\0\1", 4);
+#ifdef CONFIG_CHIPCELL_ETHERNET
             struct netif *wan = netif_default;
             bool ready =
                 wan && wan != &lte && netif_is_up(wan) && netif_is_link_up(wan) &&
                 !ip4_addr_isany(netif_ip4_addr(wan)) &&
                 !ip4_addr_net_eq(netif_ip4_addr(wan), netif_ip4_addr(&lte), netif_ip4_netmask(wan));
             if (local || ready) {
+#else
+            // Never route the phone's background traffic in local mode.
+            if (local) {
+#endif
                 struct pbuf *b = pbuf_alloc(PBUF_LINK, s->size, PBUF_RAM);
                 if (b && pbuf_take(b, s->bytes, s->size) == ERR_OK && ip4_input(b, &lte) == ERR_OK)
                     injected++;
@@ -271,6 +290,9 @@ static void report(void *unused)
     printf("PROBE sent=%u\n", probes);
 #endif
     deactivate();
+#ifndef CONFIG_CHIPCELL_ETHERNET
+    page_report();
+#endif
     initialized = false;
     printf("EGRESS lanes=%u icmp=%u/%u tcp=%u/%u udp=%u/%u\n", rx[STREAM].slot ? LANES : 1,
            accepted[ECHO], rejected[ECHO], accepted[STREAM], rejected[STREAM],
