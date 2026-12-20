@@ -12,6 +12,7 @@ typedef struct {
 } msg3_window;
 typedef struct {
     unsigned iterations, pilot_score;
+    int16_t residual_hz; // DMRS phase over 0.5 ms, modulo 2 kHz
     bool crc_ok, request;
     uint8_t mac[26];
 } msg3_result;

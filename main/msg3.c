@@ -203,7 +203,7 @@ static void HOT demodulate(const msg3_window *in, int hz)
 
 // Two DMRS symbols. Coherence rejects noise before the turbo decoder.
 // Estimate common rotation across slots and interpolate the phase.
-static unsigned HOT equalize(void)
+static unsigned HOT equalize(int16_t *residual)
 {
     // Short lab channel. Average neighbouring reference elements before
     // estimating slot drift. Do not smooth across the allocation edges.
@@ -235,6 +235,7 @@ static unsigned HOT equalize(void)
     if (score < PUSCH_MIN_COHERENCE)
         return score;
     float angle = atan2f(drift.i, drift.r);
+    *residual = (int16_t)lroundf(angle * (2000.f / TAU));
     iq align = unit(-angle);
     for (int k = 0; k < 36; k++) {
         iq h = scale(add(W.grid[3][k], mul(W.grid[10][k], align)), .5f);
@@ -328,7 +329,7 @@ msg3_result HOT pusch_receive(const msg3_window *window, int hz, unsigned rv, in
             scratch.ul.grid[3][k] = table(dmrs, k);
             scratch.ul.grid[10][k] = table(dmrs, k + 36);
         }
-    result.pilot_score = equalize();
+    result.pilot_score = equalize(&result.residual_hz);
     if (result.pilot_score < PUSCH_MIN_COHERENCE)
         return result;
     int8_t llr[252];
@@ -362,7 +363,7 @@ msg3_result HOT data_receive(const msg3_window *window, int hz, unsigned rv, int
     if (!history || rv > 3)
         return result;
     demodulate(window, hz);
-    result.pilot_score = equalize();
+    result.pilot_score = equalize(&result.residual_hz);
     if (result.pilot_score < PUSCH_MIN_COHERENCE && !rehearsing) {
         if (!rv)
             memset(history, 0, 708);

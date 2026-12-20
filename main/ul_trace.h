@@ -13,6 +13,12 @@ static struct {
     ul_event events[TRACE_DEPTH];
     uint32_t pilot[2][128];
 } ul_log __attribute__((section(".rtc.bss"), aligned(16)));
+// Only include coherent, CRC-valid blocks. Store one-second aggregates
+// rather than changing the transmitter based on a UE following our clock.
+static struct {
+    int32_t sum;
+    unsigned count;
+} offset_bins[60];
 static unsigned empty_head, ul_head, early_head, pilot_half, pilot_priority, ul_clip;
 
 static void trace_adc(const volatile uint32_t *b)
@@ -30,6 +36,10 @@ static void trace_pusch(unsigned half, const msg3_result *r, unsigned round, uns
 {
     if (ra.rehearse)
         return;
+    if (r->crc_ok && r->pilot_score >= 500 && cell.ctx.stage == EPS_REGISTERED && half < 12000) {
+        offset_bins[half / 200].sum += r->residual_hz;
+        offset_bins[half / 200].count++;
+    }
     unsigned power = 0;
     int si = 0, sq = 0;
     for (unsigned l = 3; l <= 10; l += 7)
@@ -83,6 +93,10 @@ static void trace_events(unsigned start, unsigned size, unsigned head)
 
 static void trace_dump(void)
 {
+    for (unsigned i = 0; i < 60; i++)
+        if (offset_bins[i].count)
+            printf("UL_OFFSET second=%u n=%u mean_hz=%d\n", i, offset_bins[i].count,
+                   (int)(offset_bins[i].sum / (int32_t)offset_bins[i].count));
     trace_events(0, 16, empty_head);
     trace_events(16, 48, early_head);
     trace_events(64, 64, ul_head);
