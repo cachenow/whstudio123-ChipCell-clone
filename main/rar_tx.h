@@ -30,6 +30,10 @@ enum { CONTROL_SAMPLES = 2292 };
 #ifdef CONFIG_SPIRAM
 void cache_control(unsigned slot, const int8_t *control, unsigned start);
 void cache_grants(void);
+#ifdef CONFIG_CHIPCELL_IP
+bool prepare_continuation(bool ndi);
+void commit_continuation(playback *p);
+#endif
 #endif
 bool grant_write(playback *p, const int8_t *control, unsigned deadline);
 void phich_prepare(const int8_t *delta);

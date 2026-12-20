@@ -61,6 +61,7 @@ typedef struct {
     bool dl_ndi;
     unsigned ta_ready, ta_skip;
 #ifdef CONFIG_CHIPCELL_IP
+    unsigned run_end, chain_at, chained, chain_max;
     unsigned data_due, data_ready, data_played, data_deferred;
     unsigned last_ul_ok, reacquire_windows, reacquire_cycles;
     bool reacquire;

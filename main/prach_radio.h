@@ -231,6 +231,14 @@ static bool listen_sf7(playback *p, const chipcell_rf_profile_t *profile, unsign
             ra.msg3_missed++;
         return true;
     }
+#if defined(CONFIG_CHIPCELL_IP) && defined(CONFIG_SPIRAM)
+    // TDD1, same PID. Keep h+2 (new SF7) and h+4 (retry) free of
+    // phase 15. At phase 11 the next SF7 would lack a retry window.
+    if (kind == SF7_UL && ra.refresh && !ra.reacquire && h % HALF_COUNT <= 9 &&
+        h + 5 < ra.run_end && (int32_t)(target - esp_cpu_get_cycle_count()) > (int)S31_CPU_US(480) &&
+        prepare_continuation(!ra.ndi))
+        ra.chain_at = h;
+#endif
     const uint32_t sentinel = 0xa55aa55au;
     volatile uint32_t *b = p->b;
     if (rf) {
@@ -324,7 +332,21 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
     unsigned decision = __atomic_load_n(&ra.feedback, __ATOMIC_ACQUIRE);
     bool ready = (decision >> 3) == h;
     bool ack = ready && (decision & 1);
-    phich_apply(p, ack);
+#if defined(CONFIG_CHIPCELL_IP) && defined(CONFIG_SPIRAM)
+    bool chain = connected && ack && (decision & 2) && ra.chain_at == h && ra.session_blocks < 512;
+    if (chain) {
+        commit_continuation(p);
+        ra.ndi = !ra.ndi;
+        ra.grant_ready = h + 1;
+        ra.round = 0;
+        ra.chained++;
+        decision &= ~2u;
+        unsigned cycles = esp_cpu_get_cycle_count() - start;
+        if (cycles > ra.chain_max)
+            ra.chain_max = cycles;
+    } else
+#endif
+        phich_apply(p, ack);
     unsigned used = esp_cpu_get_cycle_count() - start;
     if (used > ra.phich_max)
         ra.phich_max = used;
@@ -349,7 +371,12 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
                 ra.retries++;
             } else
                 ra.stopped++;
-        } else if (decision & 4) {
+        }
+#if defined(CONFIG_CHIPCELL_IP) && defined(CONFIG_SPIRAM)
+        else if (chain)
+            return;
+#endif
+        else if (decision & 4) {
             // SF4 only in odd frames. Even frames need their full lead.
             unsigned due = h + (h % 4 == 1 ? 1 : 3);
             if (due < halves)
@@ -476,6 +503,7 @@ static bool ra_finish(bool rf)
 #ifdef CONFIG_CHIPCELL_IP
     printf("REACQUIRE cycles=%u windows=%u last_ul_ok=%u\n", ra.reacquire_cycles,
            ra.reacquire_windows, ra.last_ul_ok);
+    printf("UL_CHAIN grants=%u commit_max_cycles=%u\n", ra.chained, ra.chain_max);
     printf("RX_TRACK peak_hz=%u final_hz=%d\n", ra.rx_peak, ra.rx_trim);
     printf("DRB up=%u down=%u tx_blocks=%u deferred=%u bytes_up=%u bytes_down=%u gaps=%u dup=%u invalid=%u drops=%u\n",
            drb_stats.up, drb_stats.down, ra.data_played, ra.data_deferred, drb_stats.bytes_up,

@@ -411,6 +411,30 @@ void cache_control(unsigned slot, const int8_t *control, unsigned start)
 }
 #endif
 
+#if defined(CONFIG_CHIPCELL_IP) && defined(CONFIG_SPIRAM)
+// The 136 us after SF9 cannot accommodate a PSRAM read. Stage a possible
+// DCI0 + positive PHICH into fast SRAM before the PUSCH capture. On NACK
+// the template is ignored and the original SF1 remains available.
+static uint32_t continuation[CONTROL_SAMPLES] __attribute__((aligned(64)));
+bool HOT prepare_continuation(bool ndi)
+{
+    const uint32_t *src = controls[6 + ndi].iq;
+    if (!src)
+        return false;
+    s31_rf_copy_words(continuation, src, CONTROL_SAMPLES);
+    for (unsigned j = 0; j < PHICH_SAMPLES; j++) {
+        uint32_t v = continuation[j];
+        continuation[j] = pack((v & 1023) + feedback[j][0], ((v >> 10) & 1023) + feedback[j][1]);
+    }
+    return true;
+}
+void HOT commit_continuation(playback *p)
+{
+    s31_rf_copy_words(p->a + PHICH_START, continuation, CONTROL_SAMPLES);
+    p->dirty_grant = true;
+}
+#endif
+
 static bool HOT write_control(uint32_t *dst, const int8_t *control, unsigned start, unsigned deadline)
 {
 #ifdef CONFIG_SPIRAM

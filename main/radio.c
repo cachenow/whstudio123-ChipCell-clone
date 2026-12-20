@@ -175,6 +175,7 @@ bool replay(bool rf, unsigned halves)
     cell = (exchange){0};
 #ifdef CONFIG_CHIPCELL_IP
     drb_stats = (bearer_stats){0};
+    ra.run_end = halves;
 #endif
     rar_tx_init();
     ra.rehearse = !rf;
