@@ -41,6 +41,14 @@ unsigned HOT sr_score(const sr_window *in, int hz)
     // per slot. Recurrence over CP gaps avoids per-sample trig.
     const float omega = -6.28318530718f * hz / 16000000.f;
     float dr = cosf(omega * STRIDE), di = sinf(omega * STRIDE);
+    int si = 0, sq = 0;
+    for (unsigned l = 0; l < SR_SYMBOLS; l++)
+        for (unsigned k = 0; k < SR_SAMPLES; k++) {
+            uint32_t a = in->raw[l][k];
+            si += (int)((a ^ 512) & 1023) - 512;
+            sq += 512 - (int)(((a >> 10) ^ 512) & 1023);
+        }
+    const int dc_i = si / (SR_SYMBOLS * SR_SAMPLES), dc_q = sq / (SR_SYMBOLS * SR_SAMPLES);
     float total = 0;
     for (unsigned slot = 0; slot < 2; slot++) {
         float cr = 0, ci = 0;
@@ -50,7 +58,8 @@ unsigned HOT sr_score(const sr_window *in, int hz)
             const int8_t *w = sr_template + 2 * l * SR_SAMPLES;
             for (unsigned k = 0; k < SR_SAMPLES; k++) {
                 uint32_t a = in->raw[l][k];
-                int x = (int)((a ^ 512) & 1023) - 512, y = 512 - (int)(((a >> 10) ^ 512) & 1023);
+                int x = (int)((a ^ 512) & 1023) - 512 - dc_i;
+                int y = 512 - (int)(((a >> 10) ^ 512) & 1023) - dc_q;
                 int u = w[2 * k], v = w[2 * k + 1];
                 rx += x * x + y * y;
                 ref += u * u + v * v;

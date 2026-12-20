@@ -4,7 +4,7 @@
 
 // PUCCH format 1 on resource 0 hops between the two band edges.
 // Correlate each slot separately, since their channel phases can differ.
-enum { SR_SYMBOLS = 13, SR_SAMPLES = 64, SR_THRESHOLD = 400 };
+enum { SR_SYMBOLS = 13, SR_SAMPLES = 64, SR_THRESHOLD = 100 };
 typedef struct {
     uint32_t raw[SR_SYMBOLS][SR_SAMPLES];
 } sr_window;

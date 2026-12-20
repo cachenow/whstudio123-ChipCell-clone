@@ -90,13 +90,16 @@ static int HOT valid_crc(const uint8_t *bits, int k)
     return !(crc & 0xffffffu);
 }
 
+static bool rehearsing;
+void pusch_rehearsal(bool enable) { rehearsing = enable; }
+
 static bool HOT decode(const int8_t *llr, uint8_t *bits, unsigned *iterations)
 {
     const int k = 80;
     unsigned energy = 0;
     for (int i = 0; i < 3 * k + 12; i++)
         energy |= (uint8_t)llr[i];
-    if (!energy)
+    if (!energy && !rehearsing)
         return false; // all-zero hard decisions also have CRC zero
     memset(scratch.t.ext, 0, k * sizeof(int16_t));
     for (int iter = 1; iter <= 6; iter++) {
@@ -114,20 +117,20 @@ static bool HOT decode(const int8_t *llr, uint8_t *bits, unsigned *iterations)
             constituent(k, half ? qpp : NULL, half ? bits : NULL);
         }
         *iterations = iter;
-        if (valid_crc(bits, k))
+        if (valid_crc(bits, k) && !rehearsing)
             return true;
     }
     return false;
 }
 
-// CP removal and 25:3 sampling. Select two symmetrically spaced ADC
-// points per output. Their sum fits in two signed halfwords. Start 2
+// CP removal and 25:3 sampling. Average four adjacent ADC samples before
+// dropping to 1.92 Msps. Retain the original x2 output scale. Start 2
 // low-rate samples inside the CP to tolerate trigger and propagation skew.
 void HOT msg3_collect(msg3_window *out, const volatile uint32_t *raw, int lag16)
 {
     // TDD timing offset 624 Ts = 325 ADC samples. adc_window bounds lag to 2 us.
     enum { FIRST = (2000 - MSG3_START_US) * 16 - 325, LAST = 960 + 137 * 5 + 8 + 127 };
-    _Static_assert(MSG3_SYMBOLS == 13 && FIRST >= 32 + 2 && FIRST + (LAST * 25 + 1) / 3 + 2 < MSG3_WORDS,
+    _Static_assert(MSG3_SYMBOLS == 13 && FIRST >= 32 + 2 && FIRST + (LAST * 25 + 1) / 3 + 1 < MSG3_WORDS,
                    "Msg3 sample bounds");
     const int origin = FIRST - lag16;
     for (int l = 0; l < MSG3_SYMBOLS; l++) {
@@ -135,9 +138,15 @@ void HOT msg3_collect(msg3_window *out, const volatile uint32_t *raw, int lag16)
         unsigned j = origin + ((t * 25 + 1) / 3);
         unsigned phase = (t + 1) % 3;
         for (int k = 0; k < 128; k++) {
-            uint32_t a = raw[j - 2], b = raw[j + 2];
-            int i = (int)((a ^ 512) & 1023) + (int)((b ^ 512) & 1023) - 1024;
-            int q = 1024 - (int)(((a >> 10) ^ 512) & 1023) - (int)(((b >> 10) ^ 512) & 1023);
+            unsigned lo = 0, hi = 0;
+#pragma GCC unroll 4
+            for (unsigned m = 0; m < 4; m++) {
+                uint32_t v = raw[j - 2 + m] ^ 0x80200u;
+                lo += v & 1023;
+                hi += (v >> 10) & 1023;
+            }
+            int i = ((int)lo - 2048 + 1) >> 1;
+            int q = (2048 - (int)hi + 1) >> 1;
             j += 8;
             if (++phase == 3) {
                 phase = 0;
@@ -159,6 +168,18 @@ static inline iq table(const int16_t *t, int n) { return (iq){t[2 * n], t[2 * n 
 #define W scratch.ul
 static void HOT demodulate(const msg3_window *in, int hz)
 {
+    // Estimate the receiver DC term before the half-subcarrier shift.
+    // Accumulate over all symbols instead of suppressing the same UL RE
+    // in every symbol. The same estimate applies to both slots.
+    int si = 0, sq = 0;
+    for (int l = 0; l < MSG3_SYMBOLS; l++)
+        for (int k = 0; k < 128; k++) {
+            uint32_t v = in->iq[l][k];
+            si += (int16_t)v;
+            sq += (int16_t)(v >> 16);
+        }
+    const float di = si * (1.f / (128 * MSG3_SYMBOLS));
+    const float dq = sq * (1.f / (128 * MSG3_SYMBOLS));
     iq delta = unit(-TAU * (hz + 7500) / 1920000);
     iq symbol_step = unit(-TAU * hz * 137 / 1920000);
     iq phase = {1, 0};
@@ -170,7 +191,7 @@ static void HOT demodulate(const msg3_window *in, int hz)
         phase = mul(phase, symbol_step);
         for (int k = 0; k < 128; k++) {
             uint32_t v = in->iq[l][k];
-            W.input[k] = mul((iq){(int16_t)v, (int16_t)(v >> 16)}, rot);
+            W.input[k] = mul((iq){(int16_t)v - di, (int16_t)(v >> 16) - dq}, rot);
             rot = mul(rot, delta);
         }
         fft128(W.input, W.bins);
@@ -183,11 +204,24 @@ static void HOT demodulate(const msg3_window *in, int hz)
 // Estimate common rotation across slots and interpolate the phase.
 static unsigned HOT equalize(void)
 {
+    // Short lab channel. Average neighbouring reference elements before
+    // estimating slot drift. Do not smooth across the allocation edges.
+    for (int k = 0; k < 36; k++) {
+        W.input[k] = scale(mul(W.grid[3][k], conjq(table(dmrs, k))), 1.f / 16384);
+        W.bins[k] = scale(mul(W.grid[10][k], conjq(table(dmrs, k + 36))), 1.f / 16384);
+    }
     iq drift = {0};
     float p0 = 0, p1 = 0;
     for (int k = 0; k < 36; k++) {
-        iq a = scale(mul(W.grid[3][k], conjq(table(dmrs, k))), 1.f / 16384);
-        iq b = scale(mul(W.grid[10][k], conjq(table(dmrs, k + 36))), 1.f / 16384);
+        iq a = {0}, b = {0};
+        int lo = k < 4 ? 0 : k - 4, end = k + 4 < 36 ? k + 4 : 35;
+        for (int n = lo; n <= end; n++) {
+            a = add(a, W.input[n]);
+            b = add(b, W.bins[n]);
+        }
+        float g = 1.f / (end - lo + 1);
+        a = scale(a, g);
+        b = scale(b, g);
         drift = add(drift, mul(b, conjq(a)));
         p0 += power(a);
         p1 += power(b);
@@ -197,7 +231,7 @@ static unsigned HOT equalize(void)
     if (p0 < 1 || p1 < 1)
         return 0;
     unsigned score = (unsigned)(1000.f * power(drift) / (p0 * p1) + .5f);
-    if (score < 300)
+    if (score < PUSCH_MIN_COHERENCE)
         return score;
     float angle = atan2f(drift.i, drift.r);
     iq align = unit(-angle);
@@ -285,8 +319,16 @@ msg3_result HOT pusch_receive(const msg3_window *window, int hz, unsigned rv, in
     if (!rv && history)
         memset(history, 0, 252);
     demodulate(window, hz);
+    // A dry ADC pattern may fail pilot detection and skip the entire FEC
+    // path. Supply coherent references only in the timing rehearsal. Leave
+    // the random data symbols intact so equalization and combining run.
+    if (rehearsing)
+        for (int k = 0; k < 36; k++) {
+            scratch.ul.grid[3][k] = table(dmrs, k);
+            scratch.ul.grid[10][k] = table(dmrs, k + 36);
+        }
     result.pilot_score = equalize();
-    if (result.pilot_score < 300)
+    if (result.pilot_score < PUSCH_MIN_COHERENCE)
         return result;
     int8_t llr[252];
     uint8_t bits[80];
@@ -310,13 +352,18 @@ msg3_result HOT pusch_receive(const msg3_window *window, int hz, unsigned rv, in
     return result;
 }
 
-msg3_result HOT msg3_decode(const msg3_window *window, int hz)
+msg3_result HOT msg3_receive(const msg3_window *window, int hz, unsigned rv, int8_t *history)
 {
-    msg3_result result = pusch_receive(window, hz, 0, NULL);
+    msg3_result result = pusch_receive(window, hz, rv, history);
     if (!result.crc_ok)
         return result;
     // One final CCCH SDU, UL-CCCH c1 / rrcConnectionRequest / release 8.
     result.request = result.mac[0] == 0 && (result.mac[1] & 0xe0) == 0x40 && !(result.mac[6] & 1) &&
                      (result.mac[6] & 14) != 14;
     return result;
+}
+
+msg3_result msg3_decode(const msg3_window *window, int hz)
+{
+    return msg3_receive(window, hz, 0, NULL);
 }
