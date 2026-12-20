@@ -144,8 +144,8 @@ static bool send_rrc(eps_context *c, eps_packet *out, const uint8_t *nas, unsign
         memcpy(p + n, smc, 3);
         n += 3;
     } else if (c->stage == EPS_RECONFIG && c->resuming) {
-        // Same SRB2/DRB1 and infinite discard timer, no second Attach Accept.
-        const uint8_t cfg[] = {0x24, 0x02, 0x30, 0x3e, 0x0f, 0xa8, 0x17, 0x87, 0x50, 0x70, 0xe5};
+        // Same SRB2/DRB1 and 1500 ms discard timer, no second Attach Accept.
+        const uint8_t cfg[] = {0x24, 0x02, 0x30, 0x3e, 0x0f, 0xa8, 0x17, 0x07, 0x50, 0x70, 0xe5};
         memcpy(p + n, cfg, sizeof cfg);
         n += sizeof cfg;
     } else {
@@ -161,9 +161,9 @@ static bool send_rrc(eps_context *c, eps_packet *out, const uint8_t *nas, unsign
         }
         if (drb) {
             // Add SRB2 and DRB1 in the same RRC procedure as the EPS
-            // default bearer. PDCP discardTimer = infinity.
+            // default bearer. PDCP discardTimer = ms1500.
             p[n] |= 3;
-            const uint8_t config[] = {0x03, 0xe0, 0xfa, 0x81, 0x78, 0x75, 0x07, 0x0e, 0x50};
+            const uint8_t config[] = {0x03, 0xe0, 0xfa, 0x81, 0x70, 0x75, 0x07, 0x0e, 0x50};
             memcpy(p + n + 1, config, sizeof config);
             n += sizeof config;
         }
