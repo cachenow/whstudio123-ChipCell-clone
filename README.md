@@ -41,22 +41,32 @@ That saves CPU time at the cost of throughput. A download can use only five of t
 | An eSIM or a second ESP32 running NoModem | [Check compatibility first](docs/interop.md). Both experiments are unverified. |
 | A working setup | [Change the page, frequency or Ethernet mode](docs/settings.md). |
 
-## What works today?
+## Measured performance
 
-The demonstrated cell uses **Band 41 · 2500 MHz · 5 MHz · 25 RB · TDD configuration 1 · PCI 42**. It accepts one provisioned subscriber on PLMN `00101` with IPv4 APN `babylte`.
+One vivo S17t in a shielded setup, **ESP32-S31 at 320 MHz · Band 41 · 2500 MHz · 5 MHz · 25 RB · TDD configuration 1**. The cell uses PCI 42, PLMN `00101` and IPv4 APN `babylte`. The local page, continuity and Ethernet tests ran separately.
 
-| Feature | Evidence |
-| --- | --- |
-| Protected registration and local HTTP | A vivo S17t received the same 166-byte body on 8 ordinary GETs and 4 split requests in one 60-second run. The 8 ordinary requests took 336–422 ms each including ADB overhead. |
-| Ten-minute continuity check · failed | The phone reported about 235 seconds of continuous service. The first 23 page checks passed, then service was lost without recovery. See the [failure timeline](docs/results.md). |
-| Experimental Ethernet forwarding | A separate build on the Function-CoreBoard-1 with YT8531 completed 7 of 8 transfers of 4 KiB. Enabling this mode replaces the local page. |
-| Limits | One phone at a time. No voice, SMS, general paging or multi-user scheduler. Sustained operation has a known failure. Other handsets remain unverified. |
+| Test | Measurement | Result |
+| --- | --- | --- |
+| Local page · 60 s | Protected registration and HTTP | One attach. **8/8** ordinary GETs and **4/4** split requests returned the exact 166-byte body. |
+| Same run | Ordinary GET latency | **357 ms** median, 336–422 ms including TCP setup and ADB. |
+| Same run | Uplink data CRC on first transmission | **96.5%** passed (2,286/2,368), excluding retries. |
+| Same run | Board timing | **12,000/12,000** half-frames played. Maximum measured delay to the PLAY register write was **0.42 µs**. |
+| Continuity · 10 min | Phone registration and data | **Failed.** About **235 s** in service. The first 23 page checks passed, then service was lost without recovery. |
+| Ethernet forwarding · 2 × 60 s | 4 KiB downloads from a wired PC | **7/8** verified. Median successful time **1.936 s**. Goodput across all eight requests was **489 B/s** including the timeout. |
 
-[Measurements and reproduction steps](docs/results.md) distinguish phone-side HTTP checks, board timing and offline replay. Next up on the [roadmap](ROADMAP.md) are diagnosing the reset, independent replication and repeated cold boots.
+[Methods, reproduction steps and failure timeline](docs/results.md) · [Roadmap](ROADMAP.md)
 
-## Radio research
+One phone at a time. Voice, SMS, general paging and multi-user scheduling are unsupported. The experimental Ethernet build replaces the local page.
 
-[**Mapping the ESP32-S31 TX RC filter**](docs/esp32s31-rc-filter.md) · How can the same 60/60 setting give both 12.27 and 35.69 MHz of −3 dB bandwidth? See four analyzer screens, 17 codes in two modes and a separate bit 17 test.
+## Inside the ESP32-S31 TX RC filter
+
+We swept both TX filter registers together. At the same **60/60** setting, the measured −3 dB width of the transmit chain was **12.27 MHz in narrow mode** and **35.69 MHz in wide mode**. ChipCell uses narrow mode.
+
+[![SIGLENT spectrum analyzer showing the narrow-mode 60/60 multitone response centered at 2484 MHz](docs/rf/ht20_cap_60.png)](docs/esp32s31-rc-filter.md)
+
+*SIGLENT SNA5082X · 2484 MHz multitone bench test · 80 MHz span · 100 kHz RBW. The test waveform leaves the center unexcited. The widths above come from the saved sweep data. The live LTE cell uses a 5 MHz channel at 2500 MHz.*
+
+[See the register map, bit 17 experiment, four analyzer screens and all 34 measurements →](docs/esp32s31-rc-filter.md)
 
 ## Inside the firmware
 
