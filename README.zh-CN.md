@@ -12,7 +12,12 @@
 >
 > This page came over LTE from one ESP32-S31.
 
-本地演示无需外置 SDR、树莓派或独立核心网，一次服务一部手机，默认只提供本地网页。手机提示“无法访问互联网”属正常现象。[长时间测试](docs/results.zh-CN.md)中，手机在约四分钟后掉网。
+## 主要贡献
+
+1. **让商用手机接入单芯片 LTE 基站。** 一颗 ESP32-S31 独立完成射频收发、基带处理、用户鉴权和 IP 通信，无需外置 SDR、树莓派或独立核心网。[系统架构](docs/architecture.zh-CN.md) · [真机实测](docs/results.zh-CN.md)
+2. **逆向解析 ESP32-S31 发射侧 RC 滤波器。** 我们定位了控制发射带宽的一对寄存器和一个模式位，在宽、窄两种模式下各实测了 17 档配置。[寄存器配置、频谱仪原图与实测数据](docs/esp32s31-rc-filter.zh-CN.md)
+
+本地演示一次服务一部手机，默认只提供本地网页。手机提示“无法访问互联网”属正常现象。[长时间测试](docs/results.zh-CN.md)中，手机在约四分钟后掉网。
 
 [快速上手](docs/getting-started.zh-CN.md) · [测试卡写卡](docs/usim.zh-CN.md) · [修改参数](docs/settings.zh-CN.md) · [实测结果](docs/results.zh-CN.md) · [路线图](ROADMAP.zh-CN.md)
 
