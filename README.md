@@ -1,24 +1,34 @@
-# ChipCell
+# <img src="docs/figures/chipcell.png" width="64" height="64" align="middle" alt=""> ChipCell
 
 **English** · [简体中文](README.zh-CN.md)
 
-**One chip. One cell.** An experimental LTE base station on the ESP32-S31.
+**This ESP32 serves a web page over LTE. It’s also the base station.**
 
-[Get started](docs/getting-started.md) · [Set up a test SIM](docs/usim.md) · [Change settings](docs/settings.md) · [Results](docs/results.md) · [Roadmap](ROADMAP.md)
-
-Turn off Wi-Fi on a phone, connect to the test cell and open `http://172.16.0.1/`. The same S31 that transmits the LTE signal registers the phone and serves these two lines.
+With Wi-Fi and Ethernet disabled, a vivo S17t registered on an ESP32-S31 and fetched [166 bytes of HTML](docs/results.md) from `http://172.16.0.1/`. The S31 generated the radio signal, authenticated the test SIM and answered the HTTP request. The entire page fits in two lines.
 
 > **Welcome to ChipCell.**
 >
 > This page came over LTE from one ESP32-S31.
 
-The radio, LTE processing and web server run on the board. The local demo needs no external SDR, Raspberry Pi, Ethernet cable or separate core network. It provides a local page only. A phone may show **no internet** even when the demo works.
+The local demo runs without an external SDR, Raspberry Pi or separate core network. It serves a single phone and a local page. A “no internet” warning is expected. In a [longer test](docs/results.md), the phone lost service after about four minutes.
+
+[Get started](docs/getting-started.md) · [Set up a test SIM](docs/usim.md) · [Change settings](docs/settings.md) · [Results](docs/results.md) · [Roadmap](ROADMAP.md)
 
 **TX is off by default.** Use a transmit build only in an authorized, RF-isolated lab. Resetting the board can start transmission. Disconnect power before opening the enclosure.
 
 [![One ESP32-S31 serves a phone over LTE. CPU1 handles radio timing, CPU0 processes the baseband and lwIP serves the page. The strip shows the ten TDD subframes.](docs/figures/architecture.svg)](docs/figures/architecture.svg)
 
-[Follow the radio signal paths](docs/architecture.md) from start-up calibration through interpolation and timed playback to uplink frequency tracking.
+## How does LTE fit on a microcontroller?
+
+At 16 million complex samples per second, a 5 ms half-frame spans **80,000 IQ samples**. How many actually change when the phone asks for a page? ChipCell fixes the cell layout and serves one subscriber, so it can prepare most of the waveform in advance.
+
+1. **Replay the predictable parts.** Sync signals, pilots and system information live in [reusable waveform pages](main/replay.c). The schedule repeats every 80 ms. The broadcast channel changes with the frame number, so the firmware selects one of 1,024 variants and overlays just four symbols.
+2. **Compute just the center of the channel.** The cell advertises 25 resource blocks. A signaling reply uses three and a data reply uses five. That lets the S31 [generate the response](main/rar_tx.c) with a 128-point inverse FFT at 1.92 Msps, then interpolate it to 16 Msps as it writes to radio memory.
+3. **Encode the difference.** Only 11 input bits can change in our random access response. [One baseline and 11 precomputed masks](main/rar_tx.c) let the S31 assemble the correct coded bits with XOR. The phone’s actual preamble and timing determine which masks to use.
+4. **Listen in short bursts.** The S31 tells the phone when to send its data. It [captures that window](main/prach_radio.h), saves just the samples the decoder needs and returns the same radio memory to the transmitter. CPU0 can finish decoding while CPU1 prepares the downlink.
+5. **Prepare a reply before the phone finishes.** On the PSRAM build, the firmware can [stage an ACK and the next uplink grant](main/prach_radio.h) in fast SRAM before reception. Once subframe 9 finishes playing, only 136 µs remain to switch buffers. The S31 uses the prepared grant only if decoding succeeds and the phone has more data to send.
+
+That saves CPU time at the cost of throughput. A download can use only five of the 25 blocks, and changing the resource layout requires new tables. [See the radio diagram](docs/architecture.md) for the two interpolation methods, timed playback and receive-only frequency tracking.
 
 ## Start with what you have
 
