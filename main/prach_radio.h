@@ -145,7 +145,7 @@ static bool submit_ra(unsigned h)
 enum sf7_kind { SF7_NONE, SF7_MSG3, SF7_SR, SF7_UL, SF7_GRANT };
 // Admit a new block only if both its first transmission and the first
 // synchronous retry have an ADC window and a subsequent PHICH slot.
-// From phase 11, phase 15 belongs to SIB2; retain the SR until phase 3.
+// A phase 11 grant requires a retry during SIB2 staging. Defer it.
 static unsigned grant_half(unsigned h) { return (h + 4) % HALF_COUNT == 15 ? h + 8 : h; }
 static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
 {
@@ -154,7 +154,7 @@ static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
     if (ra.ul_due && ra.ul_due == h)
         return SF7_UL;
 #ifdef CONFIG_CHIPCELL_IP
-    // Decide once per 80 ms period, after the grant-free SIB2 window.
+    // Decide once per 80 ms period, after staging SIB2.
     // If five complete periods have passed without a valid data TB,
     // alternate normal grant periods with PRACH/RAR periods. Keep the
     // old context until a decoded replacement request. Never cancel HARQ.
@@ -176,12 +176,22 @@ static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
         ra.sr_until = 0;
     }
 #ifdef CONFIG_CHIPCELL_IP
-    // Registered DRB1: listen in phases 3 and 7. Phase 11 belongs to
-    // access, phase 15 to SIB2. Never overwrite a response or retry.
+    // During an active session phase 15 may write an SF1 grant
+    // AFTER the SIB2 and PBCH in SF0 are staged. Never capture at
+    // phase 15. Reserve phase 1 for preparing TA when it is due.
+    // Bound the whole HARQ train to this next 80 ms period.
+    bool early = ra.refresh && h % HALF_COUNT == 15 && h - ra.last_ul_ok < HALF_COUNT &&
+                 ra.refresh != h + 3 && h + 5 < halves;
+    if (early && !ra.msg3_due && !ra.sr_until && !ra.ul_due && !ra.setup_due &&
+        !ra.dl_due && !ra.status_due) {
+        ra.session_blocks = 0;
+        ra.direct++;
+        return SF7_GRANT;
+    }
+    // Base opportunities in phases 3 and 7. A scheduled retry or
+    // continuation always takes precedence at the top of this function.
     if (ra.refresh && !ra.msg3_due && !ra.pending && !ra.ul_due &&
         rar_opportunity(h) && grant_half(h) == h && h + 5 < halves) {
-        // One UE. At 10 ms between SRs with dsr-TransMax=n8 a
-        // missed burst must not create a gap longer than 80 ms.
         ra.session_blocks = 0;
         ra.direct++;
         return SF7_GRANT;

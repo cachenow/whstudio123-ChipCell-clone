@@ -271,12 +271,14 @@ bool replay(bool rf, unsigned halves)
             // A decoded replacement Msg3 cancels the old session in
             // feedback_after_sf9. An empty receive window must not do so.
 #ifdef CONFIG_CHIPCELL_IP
-            // Preserve one odd frame for PRACH every 80 ms (phase 10).
-            // Reserve the following SF4 here. An occupied SF7 will hand
-            // the same storage to the renderer after publishing feedback.
+            // Reclaim phase 10 only while this single UE is actively
+            // returning good uplink blocks. A silent UE still has the
+            // normal PRACH opportunity and full recovery periods.
+            bool active = h - ra.last_ul_ok < HALF_COUNT;
             if (ra.refresh && !ra.reacquire && h % HALF_COUNT != 10)
                 listen = false;
-            if (ra.refresh && !ra.reacquire && h % 4 == 1 && h % HALF_COUNT != 9 && h + 1 < halves &&
+            if (ra.refresh && !ra.reacquire && h % 4 == 1 && (h % HALF_COUNT != 9 || active) &&
+                h + 1 < halves &&
                 ra.refresh != h + 1 && (kind == SF7_NONE || kind == SF7_UL) && !ra.msg3_due &&
                 !__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE) && drb_pending()) {
                 if (kind == SF7_UL) {
