@@ -125,7 +125,7 @@ static bool cipher(const uint8_t *key, unsigned count, unsigned bearer, bool dl,
 }
 
 // TS 36.331 DLInformationTransfer and RRCConnectionReconfiguration-r8.
-// DLInformationTransfer puts NAS at bit offset 21. The fixed RRC message configures
+// NAS starts at bit 21 or 29. The fixed RRC message configures
 // SRB2 and DRB1 (EBI 5, LCID 3, UM 10 bit, PDCP 7 bit, LCG1).
 static bool send_rrc(eps_context *c, eps_packet *out, const uint8_t *nas, unsigned len)
 {
@@ -137,19 +137,24 @@ static bool send_rrc(eps_context *c, eps_packet *out, const uint8_t *nas, unsign
         const uint8_t smc[] = {0x32, 0x02, 0x20};
         memcpy(p + n, smc, 3);
         n += 3;
-    } else if (c->stage == EPS_RECONFIG) {
-        // Standalone DRB setup. Wait for protected RRC completion
-        // before sending NAS so the two responses cannot overlap.
-        static const uint8_t setup[] = {0x24, 0x02, 0x30, 0x3e, 0x0f, 0xa8, 0x17, 0x87, 0x50, 0x70, 0xe5};
-        memcpy(p + n, setup, sizeof setup);
-        n += sizeof setup;
     } else {
-        p[n++] = 0x08;
+        bool drb = c->stage == EPS_RECONFIG;
+        p[n++] = drb ? 0x24 : 0x08;
+        if (drb)
+            p[n++] = 0x06;
         p[n++] = len >> 5;
         p[n] = len << 3;
         for (unsigned i = 0; i < len; i++) {
             p[n++] |= nas[i] >> 5;
             p[n] = nas[i] << 3;
+        }
+        if (drb) {
+            // Add SRB2 and DRB1 in the same RRC procedure as the EPS
+            // default bearer. PDCP discardTimer = infinity.
+            p[n] |= 3;
+            const uint8_t config[] = {0x03, 0xe0, 0xfa, 0x81, 0x78, 0x75, 0x07, 0x0e, 0x50};
+            memcpy(p + n + 1, config, sizeof config);
+            n += sizeof config;
         }
         n++;
     }
@@ -236,7 +241,7 @@ bool eps_begin(eps_context *c, const uint8_t id[8], eps_vector *once, const uint
 }
 static bool send_nas(eps_context *c, eps_packet *out)
 {
-    bool accept = c->stage == EPS_ACCEPT;
+    bool accept = c->stage == EPS_RECONFIG;
     uint8_t nas[72] = {accept ? 0x27 : 0x37, 0, 0, 0, 0, accept, 7, 0x5d, 0x22, 0, c->len};
     unsigned n = 11 + c->len;
     if (!accept)
@@ -312,7 +317,7 @@ static bool receive(eps_context *c, unsigned lcid, uint8_t *p, unsigned n, eps_p
         if (n != 2 || p[0] != (as ? 0x2a : 0x14) || p[1])
             return fail_at("rrc_complete");
         c->stage = as ? EPS_RECONFIG : EPS_ACCEPT;
-        return as ? send_rrc(c, out, NULL, 0) : send_nas(c, out);
+        return !as || send_nas(c, out);
     }
     if (n < 4 || p[0] != 0x48 || (p[1] & 0xf0) || (p[n - 1] & 31))
         return fail_at("ul_info");
