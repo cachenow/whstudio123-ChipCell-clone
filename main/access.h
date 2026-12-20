@@ -17,6 +17,9 @@ typedef struct {
     unsigned attempts, auth, nas_ok, as_ok, recfg, registered, rejected, blocks, cycles;
 } exchange;
 static exchange cell;
+static eps_registration registration;
+static uint8_t initial_request[6];
+static unsigned service_attempts, service_valid, service_restored;
 
 static void reset_link(void)
 {
@@ -25,6 +28,7 @@ static void reset_link(void)
 #endif
     eps_wipe(&cell.ctx, sizeof cell.ctx);
     eps_wipe(&cell.down, sizeof cell.down);
+    eps_wipe(initial_request, sizeof initial_request);
     cell.offset = cell.sn = cell.length = cell.last_lcid = cell.ack[0] = cell.ack[1] = 0;
     cell.waiting = cell.new_input = cell.ready = cell.active = false;
     connection_clear(&ra.rx);
@@ -74,8 +78,17 @@ static void advance_link(void)
         if (initial)
             cell.attempts++;
         unsigned stage = cell.ctx.stage;
-        bool ok = initial ? eps_start(&cell.ctx, ra.rx.data, cell.length, &cell.down)
-                          : eps_next(&cell.ctx, cell.last_lcid, ra.rx.data, cell.length, &cell.down);
+        bool ok;
+        if (initial && cell.length == 4 && ra.rx.data[0] == 0xc7) {
+            service_attempts++;
+            ok = eps_service(&registration, &cell.ctx, initial_request, ra.rx.data, cell.length, &cell.down);
+            service_valid += ok;
+        } else if (initial) {
+            ok = eps_start(&cell.ctx, ra.rx.data, cell.length, &cell.down);
+            if (ok)
+                eps_wipe(&registration, sizeof registration);
+        } else
+            ok = eps_next(&cell.ctx, cell.last_lcid, ra.rx.data, cell.length, &cell.down);
         // Keep only cause codes. No identities, RES or AUTS in diagnostics.
         if (stage == EPS_AUTH && cell.length >= 11) {
             const uint8_t *nas = ra.rx.data + 1;
@@ -105,7 +118,11 @@ static void advance_link(void)
         cell.nas_ok += cell.ctx.stage == EPS_AS;
         cell.as_ok += cell.ctx.stage == EPS_RECONFIG;
         cell.recfg += cell.ctx.stage == EPS_ACCEPT;
-        cell.registered += cell.ctx.stage == EPS_REGISTERED;
+        if (cell.ctx.stage == EPS_REGISTERED) {
+            service_restored += cell.ctx.resuming;
+            cell.registered += !cell.ctx.resuming;
+            eps_remember(&registration, &cell.ctx);
+        }
         cell.zero_pti += cell.ctx.stage == EPS_REGISTERED && cell.ctx.unassigned;
 #ifdef CONFIG_CHIPCELL_IP
         if (cell.ctx.stage == EPS_REGISTERED)

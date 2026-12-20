@@ -237,6 +237,7 @@ static void process_msg3(unsigned half)
         uint8_t id[6] = {0x50, half >> 8, half, ~half, half >> 1, 0x08};
         if (r.request)
             memcpy(id, r.mac + 1, sizeof id);
+        memcpy(initial_request, id, sizeof id);
         unsigned begin = esp_cpu_get_cycle_count();
         if (setup_render(&capture.rar, id))
             ra.setup_ready = half + (half % 4 == 1 ? 1 : 3);

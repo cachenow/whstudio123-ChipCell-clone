@@ -480,6 +480,9 @@ static bool ra_finish(bool rf)
            drb_stats.up, drb_stats.down, ra.data_played, ra.data_deferred, drb_stats.bytes_up,
            drb_stats.bytes_down, drb_stats.gaps, drb_stats.duplicates, drb_stats.invalid, drb_stats.dropped);
 #endif
+    printf("SERVICE attempts=%u valid=%u restored=%u\n", service_attempts, service_valid, service_restored);
+    service_attempts = service_valid = service_restored = 0;
+    eps_wipe(&registration, sizeof registration);
     reset_link();
     printf("RRC_REEST config=%u handover=%u other=%u spare=%u\n",
            ra.reest[0], ra.reest[1], ra.reest[2], ra.reest[3]);

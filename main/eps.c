@@ -65,13 +65,19 @@ static bool generate(workspace *w, eps_vector *v, const eps_sim *s, uint64_t sqn
     uint8_t net[14] = {0x10, 0x00, 0xf1, 0x10, 0, 3};
     memcpy(net + 6, v->autn, 6);
     net[13] = 6;
-    // Initial NAS security mode complete uses uplink COUNT=0.
-    const uint8_t access[] = {0x11, 0, 0, 0, 0, 0, 4};
-    if (!eps_mac(w->ckik, net, sizeof net, w->asme, true) ||
-        !eps_mac(w->asme, access, sizeof access, w->enb, true))
+    if (!eps_mac(w->ckik, net, sizeof net, w->asme, true))
+        return false;
+    memcpy(v->asme, w->asme, 32);
+    return true;
+}
+static bool derive(workspace *w, eps_vector *v, unsigned count, bool service)
+{
+    // The service procedure uses the authenticated NAS uplink COUNT.
+    const uint8_t access[] = {0x11, count >> 24, count >> 16, count >> 8, count, 0, 4};
+    if (!eps_mac(w->asme, access, sizeof access, w->enb, true))
         return false;
     uint8_t *keys[] = {v->enc, v->integ, v->rrc_enc, v->rrc_int, v->up_enc};
-    for (unsigned i = 0; i < 5; i++) {
+    for (unsigned i = service ? 2 : 0; i < 5; i++) {
         uint8_t d[] = {0x15, i + 1, 0, 1, 2, 0, 1};
         if (!eps_mac(i < 2 ? w->asme : w->enb, d, sizeof d, w->key, true))
             return false;
@@ -82,7 +88,7 @@ static bool generate(workspace *w, eps_vector *v, const eps_sim *s, uint64_t sqn
 bool eps_generate(eps_vector *v, const eps_sim *s, uint64_t sqn, const uint8_t rand[16])
 {
     workspace w;
-    bool ok = sqn < (1ULL << 48) && generate(&w, v, s, sqn, rand);
+    bool ok = sqn < (1ULL << 48) && generate(&w, v, s, sqn, rand) && derive(&w, v, 0, false);
     eps_wipe(&w, sizeof w);
     if (!ok)
         eps_wipe(v, sizeof *v);
@@ -137,6 +143,11 @@ static bool send_rrc(eps_context *c, eps_packet *out, const uint8_t *nas, unsign
         const uint8_t smc[] = {0x32, 0x02, 0x20};
         memcpy(p + n, smc, 3);
         n += 3;
+    } else if (c->stage == EPS_RECONFIG && c->resuming) {
+        // Same SRB2/DRB1 and infinite discard timer, no second Attach Accept.
+        const uint8_t cfg[] = {0x24, 0x02, 0x30, 0x3e, 0x0f, 0xa8, 0x17, 0x87, 0x50, 0x70, 0xe5};
+        memcpy(p + n, cfg, sizeof cfg);
+        n += sizeof cfg;
     } else {
         bool drb = c->stage == EPS_RECONFIG;
         p[n++] = drb ? 0x24 : 0x08;
@@ -166,6 +177,54 @@ static bool send_rrc(eps_context *c, eps_packet *out, const uint8_t *nas, unsign
     c->dl++;
     out->len = n + 4;
     return true;
+}
+void eps_remember(eps_registration *reg, const eps_context *c)
+{
+    if (c->stage != EPS_REGISTERED || c->resuming)
+        return;
+    memcpy(reg->asme, c->keys.asme, 32);
+    memcpy(reg->integ, c->keys.integ, 16);
+    reg->stmsi[0] = 1;
+    memcpy(reg->stmsi + 1, c->keys.rand + 12, 4);
+    reg->stmsi[1] &= 0x7f;
+    reg->next = 2; // Security Mode Complete and Attach Complete
+}
+
+bool eps_service(eps_registration *reg, eps_context *c, const uint8_t request[6],
+                 const uint8_t *nas, unsigned len, eps_packet *out)
+{
+    out->len = 0;
+    if (!reg->next || c->stage != EPS_IDLE || len != 4 || nas[0] != 0xc7 ||
+        (nas[1] >> 5) != 0 || (request[0] >> 4) != 4)
+        return false;
+    uint8_t id[5];
+    for (unsigned i = 0; i < 5; ++i)
+        id[i] = (request[i] << 4) | (request[i + 1] >> 4);
+    if (!equal(id, reg->stmsi, 5))
+        return false;
+    // Reconstruct exactly one forward COUNT. Short MAC is the low 16
+    // bits of EIA2. A replay or an unconfirmed request cannot start IP.
+    unsigned count = reg->next + ((nas[1] - reg->next) & 31);
+    if (count >= (1u << 24) || count - reg->next > 15)
+        return false;
+    uint8_t input[] = {count >> 24, count >> 16, count >> 8, count, 0, 0, 0, 0, nas[0], nas[1]};
+    uint8_t mac[16];
+    bool valid = eps_mac(reg->integ, input, sizeof input, mac, false) && equal(mac + 2, nas + 2, 2);
+    eps_wipe(mac, sizeof mac);
+    if (!valid)
+        return false;
+    reg->next = count + 1;
+    workspace w;
+    memcpy(w.asme, reg->asme, 32);
+    eps_wipe(c, sizeof *c);
+    c->stage = EPS_AS;
+    c->resuming = true;
+    c->ul = 1;
+    bool ok = derive(&w, &c->keys, count, true) && send_rrc(c, out, NULL, 0);
+    eps_wipe(&w, sizeof w);
+    if (!ok)
+        eps_wipe(c, sizeof *c);
+    return ok;
 }
 static bool accept_request(eps_context *c, const uint8_t id[8], const uint8_t *p, unsigned n)
 {
@@ -322,6 +381,10 @@ static bool receive(eps_context *c, unsigned lcid, uint8_t *p, unsigned n, eps_p
         bool as = c->stage == EPS_AS;
         if (n != 2 || p[0] != (as ? 0x2a : 0x14) || p[1])
             return fail_at("rrc_complete");
+        if (c->resuming) {
+            c->stage = as ? EPS_RECONFIG : EPS_REGISTERED;
+            return !as || send_rrc(c, out, NULL, 0);
+        }
         c->stage = as ? EPS_RECONFIG : EPS_ACCEPT;
         return !as || send_nas(c, out);
     }

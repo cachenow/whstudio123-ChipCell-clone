@@ -10,13 +10,19 @@ typedef struct {
 } eps_sim;
 typedef struct {
     uint8_t rand[16], autn[16], res[8], enc[16], integ[16], rrc_enc[16], rrc_int[16], up_enc[16];
+    uint8_t asme[32];
 } eps_vector;
+// One live EPS registration, RAM only. No reusable AS or PDCP counters.
+typedef struct {
+    uint8_t asme[32], integ[16], stmsi[5];
+    unsigned next;
+} eps_registration;
 enum eps_stage { EPS_IDLE, EPS_AUTH, EPS_NAS, EPS_AS, EPS_RECONFIG, EPS_ACCEPT, EPS_REGISTERED };
 typedef struct {
     eps_vector keys;
     enum eps_stage stage;
     uint8_t caps[5], len, pti, ul, dl;
-    bool combined, dual_stack, unassigned;
+    bool combined, dual_stack, unassigned, resuming;
 } eps_context;
 
 typedef struct {
@@ -25,6 +31,9 @@ typedef struct {
 } eps_packet;
 
 void eps_wipe(void *p, unsigned n);
+void eps_remember(eps_registration *reg, const eps_context *c);
+bool eps_service(eps_registration *reg, eps_context *c, const uint8_t request[6],
+                 const uint8_t *nas, unsigned len, eps_packet *out);
 bool eps_generate(eps_vector *v, const eps_sim *sim, uint64_t sqn, const uint8_t rand[16]);
 bool eps_begin(eps_context *c, const uint8_t identity[8], eps_vector *once, const uint8_t *nas, unsigned len,
                eps_packet *out);
