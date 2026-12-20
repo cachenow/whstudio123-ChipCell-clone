@@ -238,6 +238,10 @@ static bool survey(int khz, boot_record *out, int64_t deadline)
         printf("CAL_MIB khz=%d pci=%d rb=%d ports=%d sfn=%d cfo=%.1f pss=%.2f sss=%.2f crs=%.2f\n", khz,
                hit.pci, hit.rb, hit.ports, hit.sfn, hit.hz, hit.pss, hit.sss, hit.crs);
         tracked = true;
+        // Spend the remaining shared budget on a nearly complete window
+        // instead of abandoning this PCI to start a second blind search.
+        if (window.count >= CAL_MIN / 2)
+            end = deadline;
         epoch = start + (int32_t)lroundf((hit.peak - 1920) * (S31_CPU_MHZ / 1.92f));
         if (window.count < CAL_MIN)
             continue;
