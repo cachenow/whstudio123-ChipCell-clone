@@ -5,6 +5,12 @@
 #include "complete_sf.h"
 #include "dcch_sf4.h"
 #include "rx_scratch.h"
+#ifdef CONFIG_CHIPCELL_IP
+#include "drb_sf4.h"
+#ifdef CONFIG_SPIRAM
+#include "esp_heap_caps.h"
+#endif
+#endif
 #include <math.h>
 #include <string.h>
 #ifdef ESP_PLATFORM
@@ -23,6 +29,38 @@ _Static_assert(RAR_RNTI == 4 && RAR_LAB_CRNTI == 0x1234 && RAR_SF == 9, "regener
 _Static_assert(sizeof(setup_masks) == 49 * MASK_BYTES && sizeof(setup_base) == sizeof(rar_base) &&
                    sizeof(phich_delta) == 2 * PHICH_SAMPLES,
                "Msg4 profile");
+#ifdef CONFIG_CHIPCELL_IP
+enum { WORDS = MASK_BYTES / 4 };
+_Static_assert(sizeof drb_masks == (1 + 8 * DRB_TB) * MASK_BYTES, "DRB MCS 9 basis");
+_Static_assert(sizeof drb_ctrl0 == sizeof setup_base && sizeof drb_ctrl1 == sizeof setup_base,
+               "DRB control size");
+#ifdef CONFIG_SPIRAM
+// CPU0 reads one 104-byte row per nonzero nibble, instead of branching
+// over all 456 bits. The table contains only public coding differences.
+static uint32_t *nibbles;
+static void prepare_drb(void)
+{
+    if (nibbles)
+        return;
+    uint32_t *rows = heap_caps_aligned_alloc(64, 2 * DRB_TB * 16 * MASK_BYTES,
+                                              MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!rows)
+        return;
+    for (unsigned k = 0; k < 2 * DRB_TB; k++) {
+        uint32_t *base = rows + k * 16 * WORDS;
+        memset(base, 0, MASK_BYTES);
+        for (unsigned v = 1; v < 16; v++) {
+            const uint32_t *prev = base + (v & (v - 1)) * WORDS;
+            const uint32_t *bit = drb_masks + (1 + k * 4 + __builtin_ctz(v)) * WORDS;
+            for (unsigned j = 0; j < WORDS; j++)
+                base[v * WORDS + j] = prev[j] ^ bit[j];
+        }
+    }
+    nibbles = rows;
+}
+#endif
+#endif
+
 void rar_tx_init(void)
 {
     fft128_init();
@@ -33,6 +71,11 @@ void rar_tx_init(void)
     cache_control(2, dcch_zero, 64000);
     cache_control(3, status_control, 64000);
     cache_grants();
+#ifdef CONFIG_CHIPCELL_IP
+    cache_control(8, drb_ctrl0, 64000);
+    cache_control(9, drb_ctrl1, 64000);
+    prepare_drb();
+#endif
 #endif
 }
 
@@ -111,6 +154,38 @@ bool dcch_render(rar_window *out, const uint8_t mac[18])
                 bits[j] ^= dcch_masks[(i + 1) * MASK_BYTES + j];
     return render(out, bits);
 }
+#ifdef CONFIG_CHIPCELL_IP
+// Same 414 QPSK RE and IFFT as the signaling profile. Only the TB and DCI change.
+bool drb_render(rar_window *out, const uint8_t mac[DRB_TB])
+{
+    uint32_t bits[WORDS] __attribute__((aligned(16)));
+    memcpy(bits, drb_masks, MASK_BYTES);
+    for (unsigned k = 0; k < 2 * DRB_TB; k++) {
+        unsigned v = (mac[k / 2] >> ((k & 1) * 4)) & 15;
+        if (!v)
+            continue;
+#ifdef CONFIG_SPIRAM
+        if (nibbles) {
+            const uint32_t *row = nibbles + (k * 16 + v) * WORDS;
+            for (unsigned j = 0; j < WORDS; j++)
+                bits[j] ^= row[j];
+            continue;
+        }
+#endif
+        for (; v; v &= v - 1) {
+            const uint32_t *row = drb_masks + (1 + k * 4 + __builtin_ctz(v)) * WORDS;
+            for (unsigned j = 0; j < WORDS; j++)
+                bits[j] ^= row[j];
+        }
+    }
+    return render(out, (const uint8_t *)bits);
+}
+bool HOT drb_stage(playback *p, const rar_window *in, bool ndi, unsigned deadline)
+{
+    p->dirty_tail = true;
+    return rar_mix(p->b, ndi ? drb_ctrl1 : drb_ctrl0, in->iq16, deadline);
+}
+#endif
 bool HOT dcch_stage(playback *p, const rar_window *in, bool ndi, unsigned deadline)
 {
     p->dirty_tail = true;

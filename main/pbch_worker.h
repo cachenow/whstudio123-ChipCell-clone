@@ -347,8 +347,8 @@ static void render_task(void *unused)
 #ifdef CONFIG_CHIPCELL_RAR
 #ifdef CONFIG_CHIPCELL_IP
         if (request & DRB_JOB) {
-            uint8_t mac[18];
-            if (drb_fragment(mac) && dcch_render(&capture.rar, mac))
+            uint8_t mac[DRB_TB];
+            if (drb_fragment(mac) && drb_render(&capture.rar, mac))
                 ra.data_ready = request & ~DRB_JOB;
             __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
             continue;

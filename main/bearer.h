@@ -5,7 +5,7 @@
 #include "first_ul.h"
 
 // Fixed RRC profile: EBI 5, DRB1, LCID 3, LCG1, UM10, PDCP7.
-enum { IP_MTU = 1500, DRB_LCID = 3 };
+enum { IP_MTU = 1500, DRB_LCID = 3, DRB_TB = 57, DRB_PAYLOAD = DRB_TB - 3 };
 typedef struct {
     unsigned gaps, duplicates, invalid, dropped, up, down, bytes_up, bytes_down;
 } bearer_stats;
@@ -17,6 +17,6 @@ void drb_start(const uint8_t key[16]);
 void drb_stop(void);
 bool drb_receive(const first_ul *m, const uint8_t *mac, unsigned size);
 void drb_deliver(void);
-bool drb_fragment(uint8_t mac[18]);
+bool drb_fragment(uint8_t mac[DRB_TB]);
 void drb_commit(void);
 bool drb_pending(void);

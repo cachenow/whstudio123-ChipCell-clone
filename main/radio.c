@@ -385,7 +385,13 @@ bool replay(bool rf, unsigned halves)
 #endif
             if (refresh || data) {
                 ra.setup_guard = h + 1;
-                if (dcch_stage(&p, &capture.rar, !ra.dl_ndi, at + S31_CPU_US(3788))) {
+                unsigned deadline = at + S31_CPU_US(3788);
+                bool ready =
+#ifdef CONFIG_CHIPCELL_IP
+                    data ? drb_stage(&p, &capture.rar, !ra.dl_ndi, deadline) :
+#endif
+                    dcch_stage(&p, &capture.rar, !ra.dl_ndi, deadline);
+                if (ready) {
                     ra.dl_ndi = !ra.dl_ndi;
                     tail_points = RAR_POINTS;
                     resume = h + 1 < halves;

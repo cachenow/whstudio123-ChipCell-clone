@@ -28,12 +28,12 @@ menu "ChipCell"
 
     config CHIPCELL_LONG_REHEARSAL
         bool "Run the full 60-second timing rehearsal before RX calibration"
-        depends on !CHIPCELL_SHIELDED_TX
+        default y if CHIPCELL_SHIELDED_TX
         default n
         help
             RX-only boots normally rehearse for two seconds. Enable this for
-            extended timing and thermal measurements. Builds with broadcast
-            enabled always retain the full pre-transmit rehearsal.
+            extended timing and thermal measurements. Broadcast builds default
+            to 60 seconds. Disable for a single 10.24-second SFN cycle.
 
     config CHIPCELL_LAB_SECONDS
         int "Duration of a shielded lab run (seconds)"

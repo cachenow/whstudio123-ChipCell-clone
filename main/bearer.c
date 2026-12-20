@@ -178,7 +178,7 @@ bool drb_pending(void)
 {
     return connected && (dl.len || gateway_pending());
 }
-bool drb_fragment(uint8_t mac[18])
+bool drb_fragment(uint8_t mac[DRB_TB])
 {
     if (!connected)
         return false;
@@ -196,15 +196,15 @@ bool drb_fragment(uint8_t mac[18])
         dl.count++;
     }
     unsigned left = dl.len - sent;
-    staged = left < 15 ? left : 15;
+    staged = left < DRB_PAYLOAD ? left : DRB_PAYLOAD;
     unsigned j = 0;
-    memset(mac, 0, 18);
-    if (staged < 13) {
+    memset(mac, 0, DRB_TB);
+    if (staged < DRB_PAYLOAD - 2) {
         mac[j++] = 32 | DRB_LCID;
         mac[j++] = staged + 2;
         mac[j++] = 31;
     } else {
-        while (j < 15 - staged)
+        while (j < DRB_PAYLOAD - staged)
             mac[j++] = 63;
         mac[j++] = DRB_LCID;
     }

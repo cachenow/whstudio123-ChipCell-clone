@@ -390,7 +390,7 @@ static struct {
     const int8_t *key;
     uint32_t *iq;
     unsigned start;
-} controls[8];
+} controls[10];
 void cache_control(unsigned slot, const int8_t *control, unsigned start)
 {
     if (slot >= sizeof controls / sizeof *controls)

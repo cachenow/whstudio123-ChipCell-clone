@@ -51,8 +51,10 @@ static const char *run(void)
         return "clock_failed";
     if (path == BOOT_MEASURE) {
         puts("ChipCell phase=warmup rf=off");
-#if defined(CONFIG_CHIPCELL_SHIELDED_TX) || defined(CONFIG_CHIPCELL_LONG_REHEARSAL)
+#ifdef CONFIG_CHIPCELL_LONG_REHEARSAL
         const unsigned warmup = AUTO_HALVES;
+#elif defined(CONFIG_CHIPCELL_SHIELDED_TX)
+        const unsigned warmup = 2 * 1024; // exercise all SFNs, including wrap
 #else
         const unsigned warmup = PROBE_HALVES;
 #endif

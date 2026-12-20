@@ -21,6 +21,11 @@ bool status_render(rar_window *out, unsigned sn);
 bool status_stage(playback *p, const rar_window *in, unsigned deadline);
 bool dcch_render(rar_window *out, const uint8_t mac[18]);
 bool dcch_stage(playback *p, const rar_window *in, bool ndi, unsigned deadline);
+#ifdef CONFIG_CHIPCELL_IP
+#include "bearer.h"
+bool drb_render(rar_window *out, const uint8_t mac[DRB_TB]);
+bool drb_stage(playback *p, const rar_window *in, bool ndi, unsigned deadline);
+#endif
 enum { CONTROL_SAMPLES = 2292 };
 #ifdef CONFIG_SPIRAM
 void cache_control(unsigned slot, const int8_t *control, unsigned start);
