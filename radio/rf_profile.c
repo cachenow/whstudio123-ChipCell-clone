@@ -150,8 +150,8 @@ esp_err_t chipcell_rf_init(chipcell_rf_profile_t *p)
     unsigned agc_was_off = !!(REG_READ(0x20107030) & BIT(29));
     REG_SET_BIT(0x20107030, BIT(29));
     __asm__ volatile("fence rw,rw" ::: "memory");
-    // The RX and TX filter pairs are independent. Set the same nominal
-    // 13 MHz RX width as the Pi eNB before taking the receive snapshot.
+    // RX and TX use separate filter registers. Set the nominal 13 MHz
+    // RX bandwidth before taking the receive snapshot.
     for (unsigned reg = 4; reg <= 5; reg++) {
         unsigned old = phy_chip_i2c_readReg(0x67, 1, reg);
         phy_chip_i2c_writeReg(0x67, 1, reg, (old & ~63u) | 60u);

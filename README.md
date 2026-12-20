@@ -14,7 +14,7 @@ With Wi-Fi and Ethernet disabled, a vivo S17t registered on the cell and fetched
 
 ## Key contributions
 
-1. **A single-chip LTE base station.** One ESP32-S31 handles radio timing, baseband processing, subscriber authentication and IP traffic for a commercial phone. The demo needs no external SDR, Raspberry Pi or separate core network. [Architecture](docs/architecture.md) · [Phone tests](docs/results.md)
+1. **A single-chip LTE base station.** One ESP32-S31 handles radio timing, baseband processing, subscriber authentication and IP traffic for a commercial phone. The demo needs no external SDR or separate core network. [Architecture](docs/architecture.md) · [Phone tests](docs/results.md)
 2. **Reverse engineering the ESP32-S31 TX RC filter.** We identified the register pair and mode bit that govern transmit bandwidth, then measured 17 settings in each of two modes. [Register map, analyzer traces and data](docs/esp32s31-rc-filter.md)
 
 The demo serves one phone and a local page. A “no internet” warning is expected. In a [longer test](docs/results.md), the phone lost service after about four minutes.
