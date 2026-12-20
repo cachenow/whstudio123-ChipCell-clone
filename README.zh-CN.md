@@ -2,46 +2,45 @@
 
 [English](README.md) · **简体中文**
 
-**一颗芯片，一个小区。**
+**一颗芯片，一个小区。** 运行在 ESP32-S31 上的实验性 LTE 基站。
 
-手机通过 LTE 打开一个网页。无线收发、手机注册和网页应答，都由另一端的一颗 ESP32-S31 完成。
+[快速上手](docs/getting-started.zh-CN.md) · [测试卡写卡](docs/usim.zh-CN.md) · [修改参数](docs/settings.zh-CN.md) · [实测结果](docs/results.zh-CN.md) · [路线图](ROADMAP.zh-CN.md)
 
-> **欢迎来到 ChipCell。**
-> 你正在通过 LTE 读取一颗 ESP32-S31 发来的网页。
+关闭手机 Wi-Fi，接入测试小区，打开 `http://172.16.0.1/`。发射 LTE 信号的这颗 S31 负责手机注册，也负责把下面两句话发给手机。
 
-ChipCell 是一套面向单部手机的实验性 LTE TDD 基站固件。它使用 S31 自带的射频硬件和两个 RISC-V 核心。本地演示无需外接 SDR、电脑传输 IQ、以太网线或独立核心网。上面是板载英文网页的中文译文。
+> **Welcome to ChipCell.**
+>
+> This page came over LTE from one ESP32-S31.
 
-**默认关闭发射。** 发射版仅用于获准且射频隔离的实验环境。板子复位后可能自动发射，打开屏蔽箱前请先断电。
+射频收发、LTE 处理和网页服务都在板上完成。本地演示无需外置 SDR、树莓派、网线或独立核心网。默认只提供本地网页，手机提示**无法访问互联网**也可能正常打开。
 
-## 目前能做什么
+**默认关闭发射。** 发射版仅限获准且射频隔离的实验环境。复位可能自动开始发射，打开屏蔽箱前请先断电。
 
-| 功能 | 范围 |
+## 从手头的设备开始
+
+| 我有什么 | 第一步做什么 |
 | --- | --- |
-| 射频 | B41，中心频率 2500 MHz，信道带宽 5 MHz，25 RB，TDD 配置 1，PCI 42 |
-| 接入 | 一张已配置的测试 USIM，PLMN `00101`，受保护的 EPS 注册及一条 IPv4 承载 |
-| 默认手机演示 | 通过 LTE 访问 `http://172.16.0.1/`，读取 166 字节的[板载网页](main/page.c) |
-| 可选以太网 | 通过 Function-CoreBoard-1 上的 YT8531 转发 IPv4，速度有波动，偶尔中断 |
+| ESP32-S31、16 MiB Flash、40 MHz 晶振和一根 USB 线 | [关闭发射编译并上电](docs/getting-started.zh-CN.md)。不需要卡。先看串口有没有 `ChipCell phase=warmup rf=off`。缺少合适的参考信号时，板子会停在 `no_reference`。 |
+| B41 手机和一张可编程测试 USIM | 选择 N16R16 构建，准备隔离的 2330.0 或 2624.6 MHz LTE 参考信号。[准备测试卡](docs/usim.zh-CN.md)，[首次配置板子](docs/subscriber.zh-CN.md)，再按[屏蔽箱手机演示](docs/getting-started.zh-CN.md)操作。 |
+| 一张 eSIM 或另一块运行 NoModem 的 ESP32 | [先看兼容性](docs/interop.zh-CN.md)。两条路径都待验证。 |
+| 已经跑通的设备 | [改网页、换频点或开启以太网](docs/settings.zh-CN.md)。 |
 
-在一次 60 秒的屏蔽实验中，**vivo S17t** 发起了 8 次普通 GET，另有 4 次将请求拆开写入 TCP，12 次都收到了相同的网页。8 次普通请求各耗时 **336～422 毫秒**，含 ADB 调用开销。[实测记录](docs/results.zh-CN.md)列出了测试方法与之前出现的故障。
+## 目前跑通了什么？
 
-固件使用固定的小区参数，只实现了部分 LTE 流程。目前不支持语音、短信、通用寻呼和多用户调度。长期连续运行和其他手机的兼容性仍待验证。
+实测小区使用 **B41 · 2500 MHz · 5 MHz · 25 RB · TDD 配置 1 · PCI 42**。允许一个已配置的测试用户接入，PLMN 为 `00101`，IPv4 APN 为 `babylte`。
 
-## 如何开始
-
-1. **先做接收测试。** 按[编译与上电指南](docs/getting-started.zh-CN.md)准备 ESP32-S31、16 MiB Flash、40 MHz 参考时钟和指定版本的 ESP-IDF。检查时序与校频无需 SIM 卡。
-2. **准备手机演示。** 建议使用实测的 N16R16 配置。另需隔离的 LTE 参考信号、支持 B41 的手机和[专用测试 USIM](docs/subscriber.zh-CN.md)。仓库不含用户鉴权数据。
-3. **验证网页。** 手机注册成功后，关闭 Wi-Fi，保留蜂窝数据，输入完整地址 `http://172.16.0.1/`。本地演示不提供互联网出口，手机可能提示网络无法上网。
-
-## 文档
-
-| 指南 | 内容 |
+| 功能 | 验证结果 |
 | --- | --- |
-| [编译、上电与手机演示](docs/getting-started.zh-CN.md) | SDK 版本、PSRAM、射频隔离、菜单配置与排错 |
-| [测试卡配置](docs/subscriber.zh-CN.md) | 测试卡要求、NVS 格式和首次写入 |
-| [固件架构](docs/architecture.zh-CN.md) | 双核时序、校频、随机接入、注册和 IP 数据通路 |
-| [实测记录](docs/results.zh-CN.md) | 真机测试、以太网转发、失联恢复与离线回放 |
-| [参与贡献](CONTRIBUTING.zh-CN.md) | 复现实验与隐去敏感信息后报告问题 |
+| 受保护注册和本地 HTTP | 一轮 60 秒实验中，vivo S17t 的 8 个普通 GET 和 4 个分段请求均收到相同的 166 字节正文。8 个普通请求各耗时 336～422 ms，含 ADB 开销。 |
+| 实验性以太网转发 | 另一个构建在配有 YT8531 的 Function-CoreBoard-1 上完成了 8 次 4 KiB 传输中的 7 次。开启此模式会替换本地网页。 |
+| 当前限制 | 一次一部手机。没有话音、短信、通用寻呼或多用户调度。长期连续性及其他机型仍待验证。 |
 
-## 源码与许可
+[实测数据与复现方法](docs/results.zh-CN.md)分别说明了手机端 HTTP 测试、板端计时和离线回放。[路线图](ROADMAP.zh-CN.md)优先安排独立复现、多次冷启动和较长时间的网页访问。
 
-采用 [GPL-3.0-or-later](LICENSE)。源码来源、预计算波形表和外部依赖见[来源说明](NOTICE.zh-CN.md)。本仓库仅包含 S31 固件及其固定数据表。离线波形生成程序、主机测试工具和 SDK 在仓库外维护。
+## 源码从哪儿读？
+
+从[启动入口](main/main.c)看[射频播放](main/radio.c)和[注册](main/eps.c)，再看[网关](main/gateway.c)与[网页](main/page.c)。[架构指南](docs/architecture.zh-CN.md)说明了两个核心如何分工。仓库只包含固件和固定波形表，离线生成器、主机实验和 ESP-IDF 另行维护。
+
+相关项目有做 LTE 终端的 [NoModem](https://github.com/jonathanmuller/NoModem)、做无线电扫描的 [ESPsoup](https://github.com/pit711/ESPsoup) 和接收原始 IQ 的 [ESP-SDR](https://github.com/ESPARGOS/esp-sdr)。ChipCell 使用了 ESP-SDR 的部分接收与 PLL 代码。
+
+[参与开发](CONTRIBUTING.zh-CN.md) · [来源和致谢](NOTICE.zh-CN.md) · [GPL-3.0-or-later](LICENSE)

@@ -10,6 +10,27 @@
 
 同一轮 60 秒测试中，板端记录了 1 次受保护的注册、12 次 GET、1 次 HEAD，期间无需恢复承载。12000 个半帧全部按时播放。下行 TCP 队列接收 52 个包，未拒收。网关拒绝向外转发 187 个非本地包。这只是单台手机的一次短测。
 
+### 用 Android 复核一次
+
+按[手机演示](getting-started.zh-CN.md)完成接入。关闭 Wi-Fi，在已授权 ADB 的电脑上执行第一条命令，确认路由包含 `src 172.16.0.2`。在广播窗口内执行第二条命令。手机需提供 Android 的 `nc` 工具，其他版本的参数可能不同。
+
+```sh
+adb shell 'ip -4 route get 172.16.0.1'
+adb shell 'printf "GET / HTTP/1.1\r\nHost: 172.16.0.1\r\nConnection: close\r\n\r\n" | timeout 8 nc -n -w 4 -W 5 172.16.0.1 80'
+```
+
+手机返回的内容如下。浏览器截图仍待补充。
+
+```http
+HTTP/1.0 200 OK
+Content-Type: text/html
+Cache-Control: no-store
+Content-Length: 166
+Connection: close
+
+<!doctype html><meta name=viewport content="width=device-width"><title>ChipCell</title><h1>Welcome to ChipCell.</h1><p>This page came over LTE from one ESP32-S31.</p>
+```
+
 ## 实验性以太网转发
 
 在屏蔽环境使用 vivo S17t、B41、5 MHz、320 MHz、上行 MCS 4、下行 MCS 9。两次启动同一固件，各广播 60 秒。每轮手机通过蜂窝网向直连 PC 发起 4 次独立 HTTP/1.0 请求。服务端 TCP MSS 设为 480，文件正文为固定的 4096 字节伪随机数据。手机从建立连接前开始计时，收到正文后核对 SHA-256，单次上限 18 秒。手机其他流量未禁用。

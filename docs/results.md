@@ -10,6 +10,27 @@ With Ethernet and IP forwarding disabled, a vivo S17t on PLMN 00101 fetched the 
 
 During the same 60-second run, the board logged one protected registration, 12 GETs, one HEAD and no bearer restoration. It played all 12,000 half-frames. The downlink TCP queue accepted 52 packets and rejected none. The gateway declined 187 non-local packets. This was one short run on one handset.
 
+### Reproduce a single request with Android
+
+Follow the [phone demo](getting-started.md). With Wi-Fi off and USB debugging authorized, run the first command and check for `src 172.16.0.2`. Run the second during the broadcast. This uses Android’s `nc` utility. Options can vary across builds.
+
+```sh
+adb shell 'ip -4 route get 172.16.0.1'
+adb shell 'printf "GET / HTTP/1.1\r\nHost: 172.16.0.1\r\nConnection: close\r\n\r\n" | timeout 8 nc -n -w 4 -W 5 172.16.0.1 80'
+```
+
+The phone returned the following response. A browser screenshot is still pending.
+
+```http
+HTTP/1.0 200 OK
+Content-Type: text/html
+Cache-Control: no-store
+Content-Length: 166
+Connection: close
+
+<!doctype html><meta name=viewport content="width=device-width"><title>ChipCell</title><h1>Welcome to ChipCell.</h1><p>This page came over LTE from one ESP32-S31.</p>
+```
+
 ## Experimental Ethernet forwarding
 
 A shielded vivo S17t used B41, 5 MHz, a 320 MHz CPU, uplink MCS 4 and downlink MCS 9. Two boots of the same firmware broadcast for 60 seconds each. Each run used four separate HTTP/1.0 connections from the phone over LTE to a directly wired PC. The server set a TCP MSS of 480 and sent a fixed 4,096-byte pseudorandom body. Timing on the phone included connection setup and SHA-256 verification with an 18-second request timeout. Other phone traffic remained enabled.
