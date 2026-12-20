@@ -247,12 +247,12 @@ static void start(void *unused)
         // One allocation, owned for the firmware lifetime. With no external
         // memory, keep the original two-slot FIFO for all protocols.
         if (!rx[STREAM].slot) {
-            packet *extra = heap_caps_malloc(12 * sizeof(packet), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            packet *extra = heap_caps_malloc(20 * sizeof(packet), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
             if (extra) {
                 // Absorb a short SYN/ACK, payload, FIN burst without
                 // extending a saturated FIFO indefinitely.
-                rx[STREAM] = (queue){.slot = extra, .mask = 7};
-                rx[DATAGRAM] = (queue){.slot = extra + 8, .mask = 3};
+                rx[STREAM] = (queue){.slot = extra, .mask = 15};
+                rx[DATAGRAM] = (queue){.slot = extra + 16, .mask = 3};
             }
         }
 #endif
