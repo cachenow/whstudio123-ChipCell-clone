@@ -8,6 +8,7 @@
 #include "esp_attr.h"
 #include "esp_cpu.h"
 #include "sdkconfig.h"
+#include "esp_heap_caps.h"
 #define HOT IRAM_ATTR
 #else
 #define HOT
@@ -42,11 +43,17 @@ _Static_assert(END <= LEAD * PAGE, "PBCH outside lead");
 
 // Correction relative to the build-time waveform. Whole cycles per half-frame
 // allow pre-rotation of hot pages once, before timed playback starts.
+#ifdef CONFIG_SPIRAM
+static int16_t *pbch;
+#else
 static int16_t pbch[2 * (END - FIRST)] __attribute__((aligned(64)));
+#endif
 static int correction;
 static uint32_t increment;
 static int16_t lut[1024][2];
+#ifndef CONFIG_SPIRAM
 static int32_t cold_lut[1024][2];
+#endif
 int tx_hz(void) { return correction; }
 
 bool set_tx_hz(int hz)
@@ -58,9 +65,11 @@ bool set_tx_hz(int hz)
         float a = 6.28318530718f * i / 1024;
         lut[i][0] = lroundf(16384 * cosf(a));
         lut[i][1] = lroundf(16384 * sinf(a));
+#ifndef CONFIG_SPIRAM
         // Merge the cold-page 3x expansion with the complex rotation.
         cold_lut[i][0] = 3 * lut[i][0];
         cold_lut[i][1] = 3 * lut[i][1];
+#endif
     }
     correction = hz;
     return true;
@@ -75,20 +84,56 @@ static inline uint32_t rotate(uint32_t x, uint32_t phase)
     return pack((i * v[0] - q * v[1] + 8192) >> 14, (i * v[1] + q * v[0] + 8192) >> 14);
 }
 
+#ifdef CONFIG_SPIRAM
+// Keep RF SRAM, workspaces and the 200 hottest pages on chip. The less
+// frequent pages have one fixed location within a half-frame per ID.
+// Expand and rotate once, never allocate or rotate on the timed path.
+static uint32_t *cached_iq;
+static void cache_pages(void)
+{
+    if (!cached_iq)
+        cached_iq = heap_caps_aligned_alloc(64, sizeof(cold) * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!cached_iq)
+        return;
+    for (unsigned j = 0; j < HALF_COUNT * HALF; j++) {
+        unsigned id = schedule[j];
+        if (id <= RESIDENT)
+            continue;
+        unsigned idx = (id - RESIDENT - 1) * PAGE;
+        const int8_t *src = cold + idx * 2;
+        uint32_t phase = (j % HALF) * PAGE * increment;
+        for (int k = 0; k < PAGE; k++, phase += increment) {
+            uint32_t v = pack(3 * src[2 * k], 3 * src[2 * k + 1]);
+            cached_iq[idx + k] = increment ? rotate(v, phase) : v;
+        }
+    }
+}
+#endif
+
 bool preload(playback *p, uint32_t *a, uint32_t *b)
 {
     *p = (playback){.a = a, .b = b};
-    unsigned short pos[RESIDENT + 1] = {0};
+    unsigned short pos[COUNT] = {0};
     for (unsigned i = 0; i < HALF_COUNT * HALF; i++) {
         int id = schedule[i];
         if (id >= COUNT)
             return false;
-        if (id && id <= RESIDENT) {
+        if (id) {
             if (pos[id] && pos[id] != 1 + i % HALF)
                 return false;
             pos[id] = 1 + i % HALF;
         }
     }
+#ifdef CONFIG_SPIRAM
+    if (!pbch)
+        pbch = heap_caps_aligned_alloc(64, 2 * (END - FIRST) * sizeof(*pbch),
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!pbch)
+        return false;
+    cache_pages();
+    if (cached_iq)
+        p->cached += COUNT - RESIDENT - 1;
+#endif
     for (unsigned id = 1; id <= RESIDENT; id++) {
         unsigned j = id - 1;
         uint32_t *dst;
@@ -124,6 +169,10 @@ static void HOT fill(uint32_t *dst, const uint16_t *ids, unsigned count, const u
             s31_rf_zero_words(dst, PAGE);
         else if (id <= RESIDENT)
             s31_rf_copy_words(dst, lookup[id], PAGE);
+#ifdef CONFIG_SPIRAM
+        else if (cached_iq)
+            s31_rf_copy_words(dst, cached_iq + (id - RESIDENT - 1) * PAGE, PAGE);
+#endif
         else {
             const int8_t *in = cold + (id - RESIDENT - 1) * 2 * PAGE;
             if (!increment)
@@ -131,12 +180,17 @@ static void HOT fill(uint32_t *dst, const uint16_t *ids, unsigned count, const u
                     dst[k] = expand(in + 2 * k);
             else {
                 uint32_t phase = (((ids - schedule + i) % HALF) * PAGE) * increment;
+#ifdef CONFIG_SPIRAM
+                for (int k = 0; k < PAGE; k++, phase += increment)
+                    dst[k] = rotate(expand(in + 2 * k), phase);
+#else
 #pragma GCC unroll 4
                 for (int k = 0; k < PAGE; k++, phase += increment) {
                     const int32_t *v = cold_lut[phase >> 22];
                     int re = in[2 * k], im = in[2 * k + 1];
                     dst[k] = pack((re * v[0] - im * v[1] + 8192) >> 14, (re * v[1] + im * v[0] + 8192) >> 14);
                 }
+#endif
             }
         }
     }

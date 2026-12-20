@@ -2,7 +2,7 @@ idf_component_register(
     SRCS "main.c" "ethernet.c" "cal.c" "cal_radio.c" "fft128.c" "radio.c" "replay.c"
          "../radio/rf_profile.c" "../radio/rf_copy.c" "../radio/rf_copy.S"
     INCLUDE_DIRS "." "../radio" "waveform"
-    REQUIRES lwip esp_eth esp_netif esp_event esp_system esp_wifi esp_phy nvs_flash esp_timer esp_hw_support heap mbedtls bootloader_support)
+    REQUIRES esp_psram lwip esp_eth esp_netif esp_event esp_system esp_wifi esp_phy nvs_flash esp_timer esp_hw_support heap mbedtls bootloader_support)
 if(CONFIG_CHIPCELL_PRACH)
     target_sources(${COMPONENT_LIB} PRIVATE "prach.c")
 endif()

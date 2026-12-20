@@ -93,6 +93,7 @@ void app_main(void)
     if (err != ESP_OK) {
         printf("ETH init_failed=%s\n", esp_err_to_name(err));
 #ifdef CONFIG_CHIPCELL_IP
+        puts("ChipCell state=ethernet_failed rf=off");
         return;
 #endif
     }
