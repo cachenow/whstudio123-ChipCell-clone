@@ -114,13 +114,19 @@ static void advance_link(void)
             goto done;
         }
         cell.active = true;
-        cell.auth += cell.ctx.stage == EPS_NAS;
+        if (cell.ctx.stage == EPS_NAS) {
+            cell.auth++;
+            if (!ra.rehearse)
+                reached(CELL_AUTH_OK);
+        }
         cell.nas_ok += cell.ctx.stage == EPS_AS;
         cell.as_ok += cell.ctx.stage == EPS_RECONFIG;
         cell.recfg += cell.ctx.stage == EPS_ACCEPT;
         if (cell.ctx.stage == EPS_REGISTERED) {
             service_restored += cell.ctx.resuming;
             cell.registered += !cell.ctx.resuming;
+            if (!cell.ctx.resuming && !ra.rehearse)
+                reached(CELL_ATTACHED);
             eps_remember(&registration, &cell.ctx);
         }
         cell.zero_pti += cell.ctx.stage == EPS_REGISTERED && cell.ctx.unassigned;

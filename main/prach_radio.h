@@ -487,7 +487,20 @@ static bool ra_finish(bool rf)
         vTaskDelay(1);
     if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE))
         return false;
-    printf("PRACH rf=%u captures=%u skipped=%u analyzed=%u hits=%u peak_mean_max=%u clipped_max=%u "
+    if (rf && !CELL_VERBOSE) {
+#ifdef CONFIG_CHIPCELL_RAR
+        printf("PRACH hits=%u skipped=%u RAR played=%u MSG3 requests=%u\n",
+               ra.detections, ra.skipped, ra.played, ra.msg3_requests);
+        printf("EPS begin=%u auth=%u registered=%u rejected=%u restored=%u\n",
+               cell.attempts, cell.auth, cell.registered, cell.rejected, service_restored);
+        if (cell.rejected)
+            printf("EPS_REPORT failed_stage=%u auth_failure=%u cause=%u\n",
+                   cell.failed_stage, cell.auth_failure, cell.failure_cause);
+#else
+        printf("PRACH hits=%u skipped=%u\n", ra.detections, ra.skipped);
+#endif
+    }
+    CELL_DETAIL("PRACH rf=%u captures=%u skipped=%u analyzed=%u hits=%u peak_mean_max=%u clipped_max=%u "
            "adc_words=%u lag_max_cycles=%u restore_max_cycles=%u dsp_max_cycles=%u\n",
            rf, ra.captures, ra.skipped, ra.complete, ra.detections, ra.strongest, ra.clip_max, ra.count,
            ra.lag_max, ra.restore_max, ra.detect_max);
@@ -495,66 +508,66 @@ static bool ra_finish(bool rf)
     trace_dump();
 #ifdef CONFIG_CHIPCELL_ECHO_PROBE
     for (unsigned i = 0; i < ack_count; i++)
-        printf("SF8_SAMPLE h=%u group=%u score=%d power=%u\n", ack_samples[i].h, ack_samples[i].type,
+        CELL_DETAIL("SF8_SAMPLE h=%u group=%u score=%d power=%u\n", ack_samples[i].h, ack_samples[i].type,
                ack_samples[i].score, ack_samples[i].power);
     for (unsigned i = 0; i < 3; i++)
-        printf("SF8 group=%u samples=%u ack=%u nack=%u peak=%u power=%u\n", i, monitor[i].n,
+        CELL_DETAIL("SF8 group=%u samples=%u ack=%u nack=%u peak=%u power=%u\n", i, monitor[i].n,
                monitor[i].yes, monitor[i].no, monitor[i].peak,
                monitor[i].n ? monitor[i].power / monitor[i].n : 0);
 #endif
-    printf("EPS begin=%u auth=%u nas=%u as=%u reconfigured=%u registered=%u rejected=%u blocks=%u "
+    CELL_DETAIL("EPS begin=%u auth=%u nas=%u as=%u reconfigured=%u registered=%u rejected=%u blocks=%u "
            "max_cycles=%u\n",
            cell.attempts, cell.auth, cell.nas_ok, cell.as_ok, cell.recfg, cell.registered, cell.rejected,
            cell.blocks, cell.cycles);
-    printf("EPS_AUTH envelope=%u header=%u type=%u\n", cell.protected_auth, cell.auth_header, cell.auth_type);
-    printf("EPS_CHECK site=%s unassigned=%u\n", eps_failure(), cell.zero_pti);
-    printf("EPS_REPORT failed_stage=%u bytes=%u auth_failure=%u cause=%u\n",
+    CELL_DETAIL("EPS_AUTH envelope=%u header=%u type=%u\n", cell.protected_auth, cell.auth_header, cell.auth_type);
+    CELL_DETAIL("EPS_CHECK site=%s unassigned=%u\n", eps_failure(), cell.zero_pti);
+    CELL_DETAIL("EPS_REPORT failed_stage=%u bytes=%u auth_failure=%u cause=%u\n",
            cell.failed_stage, cell.failed_length, cell.auth_failure, cell.failure_cause);
-    printf("LINK direct=%u refresh=%u skipped=%u active=%u\n", ra.direct, ra.advances, ra.ta_skip,
+    CELL_DETAIL("LINK direct=%u refresh=%u skipped=%u active=%u\n", ra.direct, ra.advances, ra.ta_skip,
            cell.ctx.stage == EPS_REGISTERED);
 #ifdef CONFIG_CHIPCELL_IP
-    printf("REACQUIRE cycles=%u windows=%u last_ul_ok=%u\n", ra.reacquire_cycles,
+    CELL_DETAIL("REACQUIRE cycles=%u windows=%u last_ul_ok=%u\n", ra.reacquire_cycles,
            ra.reacquire_windows, ra.last_ul_ok);
-    printf("DATA_DL after_ul=%u render_max_cycles=%u\n", ra.with_ul, ra.render_data_max);
-    printf("DATA_UL first_crc=%u first_seen=%u\n", ra.first_crc, ra.first_seen);
-    printf("UL_CHAIN grants=%u commit_max_cycles=%u\n", ra.chained, ra.chain_max);
-    printf("RX_TRACK peak_hz=%u final_hz=%d\n", ra.rx_peak, ra.rx_trim);
-    printf("DRB up=%u down=%u tx_blocks=%u deferred=%u bytes_up=%u bytes_down=%u gaps=%u dup=%u invalid=%u drops=%u\n",
+    CELL_DETAIL("DATA_DL after_ul=%u render_max_cycles=%u\n", ra.with_ul, ra.render_data_max);
+    CELL_DETAIL("DATA_UL first_crc=%u first_seen=%u\n", ra.first_crc, ra.first_seen);
+    CELL_DETAIL("UL_CHAIN grants=%u commit_max_cycles=%u\n", ra.chained, ra.chain_max);
+    CELL_DETAIL("RX_TRACK peak_hz=%u final_hz=%d\n", ra.rx_peak, ra.rx_trim);
+    CELL_DETAIL("DRB up=%u down=%u tx_blocks=%u deferred=%u bytes_up=%u bytes_down=%u gaps=%u dup=%u invalid=%u drops=%u\n",
            drb_stats.up, drb_stats.down, ra.data_played, ra.data_deferred, drb_stats.bytes_up,
            drb_stats.bytes_down, drb_stats.gaps, drb_stats.duplicates, drb_stats.invalid, drb_stats.dropped);
 #endif
-    printf("SERVICE attempts=%u valid=%u restored=%u\n", service_attempts, service_valid, service_restored);
+    CELL_DETAIL("SERVICE attempts=%u valid=%u restored=%u\n", service_attempts, service_valid, service_restored);
     service_attempts = service_valid = service_restored = 0;
     eps_wipe(&registration, sizeof registration);
     reset_link();
-    printf("RRC_REEST config=%u handover=%u other=%u spare=%u\n",
+    CELL_DETAIL("RRC_REEST config=%u handover=%u other=%u spare=%u\n",
            ra.reest[0], ra.reest[1], ra.reest[2], ra.reest[3]);
-    printf("MSG3_HARQ retries=%u recovered=%u\n", ra.msg3_retries, ra.msg3_recovered);
-    printf("MSG3 rf=%u captures=%u missed=%u analyzed=%u dmrs=%u crc=%u requests=%u max_iter=%u "
+    CELL_DETAIL("MSG3_HARQ retries=%u recovered=%u\n", ra.msg3_retries, ra.msg3_recovered);
+    CELL_DETAIL("MSG3 rf=%u captures=%u missed=%u analyzed=%u dmrs=%u crc=%u requests=%u max_iter=%u "
            "collect_max_cycles=%u dsp_max_cycles=%u last_half=%u last_cause=%u\n",
            rf, ra.msg3_captures, ra.msg3_missed, ra.msg3_decoded, ra.msg3_dmrs, ra.msg3_crc, ra.msg3_requests,
            ra.msg3_iters, ra.msg3_collect_max, ra.msg3_max, ra.last_request_half, ra.last_cause);
-    printf("RAR rf=%u slots=%u late=%u aborted=%u played=%u render_max_cycles=%u mix_max_cycles=%u\n", rf,
+    CELL_DETAIL("RAR rf=%u slots=%u late=%u aborted=%u played=%u render_max_cycles=%u mix_max_cycles=%u\n", rf,
            ra.planned, ra.late, ra.aborted, ra.played, ra.render_max, ra.mix_max);
-    printf("MSG4 rf=%u ack=%u nack=%u feedback_late=%u feedback_max_cycles=%u budget_min_cycles=%u played=%u "
+    CELL_DETAIL("MSG4 rf=%u ack=%u nack=%u feedback_late=%u feedback_max_cycles=%u budget_min_cycles=%u played=%u "
            "late=%u "
            "aborted=%u render_max_cycles=%u mix_max_cycles=%u\n",
            rf, ra.phich_ack, ra.phich_nack, ra.phich_late, ra.phich_max, ra.feedback_budget_min,
            ra.setup_played, ra.setup_late, ra.setup_aborted, ra.setup_render_max, ra.setup_mix_max);
-    printf("SR rf=%u windows=%u hits=%u forced=%u missed=%u expired=%u peak=%u rx_max_cycles=%u grants=%u "
+    CELL_DETAIL("SR rf=%u windows=%u hits=%u forced=%u missed=%u expired=%u peak=%u rx_max_cycles=%u grants=%u "
            "grant_max_cycles=%u\n",
            rf, ra.sr_windows, ra.sr_hits, ra.sr_forced, ra.sr_missed, ra.sr_expired, ra.sr_peak, ra.sr_max,
            ra.grants, ra.grant_max);
-    printf("UL rf=%u captures=%u missed=%u decoded=%u crc=%u ack=%u nack=%u forced=%u dsp_max_cycles=%u\n",
+    CELL_DETAIL("UL rf=%u captures=%u missed=%u decoded=%u crc=%u ack=%u nack=%u forced=%u dsp_max_cycles=%u\n",
            rf, ra.ul_captures, ra.ul_missed, ra.ul_decoded, ra.ul_crc, ra.ul_ack, ra.ul_nack, ra.ul_forced,
            ra.ul_max);
-    printf("UL_MAC bsr=%u last_lcg=%u last_index=%u srb1=%u srb2=%u first_amd=%u other=%u\n", ra.ul_bsr,
+    CELL_DETAIL("UL_MAC bsr=%u last_lcg=%u last_index=%u srb1=%u srb2=%u first_amd=%u other=%u\n", ra.ul_bsr,
            ra.ul_group, ra.ul_index, ra.ul_srb, ra.ul_srb2, ra.ul_first, ra.ul_other);
     // A short playback may end before the next eligible grant.
     ra.deadlines += ra.pending;
     connection_clear(&ra.rx);
     memset(ra.history, 0, sizeof ra.history);
-    printf("RLC repeats=%u retries=%u stopped=%u boundary=%u dup=%u gap=%u invalid=%u overflow=%u status=%u "
+    CELL_DETAIL("RLC repeats=%u retries=%u stopped=%u boundary=%u dup=%u gap=%u invalid=%u overflow=%u status=%u "
            "complete=%u attach=%u nas_bytes=%u\n",
            ra.repeat_grants, ra.retries, ra.stopped, ra.deadlines, ra.duplicates, ra.gaps, ra.invalid,
            ra.overflow, ra.status_played, ra.complete_count, ra.attach_count, ra.nas_size);
@@ -571,12 +584,12 @@ static bool ra_finish(bool rf)
         (!rf && (ra.msg3_missed || ra.played != ra.planned || ra.planned == 0)))
         return false;
 #endif
-    if (rf) {
+    if (rf && CELL_VERBOSE) {
         unsigned first = ra.detections > 16 ? ra.detections - 16 : 0;
         for (unsigned i = first; i < ra.detections; i++) {
             unsigned j = i % 16;
             const uint8_t *msg = ra.hits[j].rar;
-            printf("PRACH_HIT half=%u sfn=%u sf=3 id=%d delay16=%d peak_mean=%u "
+            CELL_DETAIL("PRACH_HIT half=%u sfn=%u sf=3 id=%d delay16=%d peak_mean=%u "
                    "rar_pdu=%02x%02x%02x%02x%02x%02x%02x ra_rnti=%u planned_sf=%u response=%s\n",
                    ra.hits[j].half, ra.hits[j].half / 2 % 1024, ra.hits[j].id, ra.hits[j].delay,
                    ra.hits[j].ratio, msg[0], msg[1], msg[2], msg[3], msg[4], msg[5], msg[6], RAR_RNTI, RAR_SF,

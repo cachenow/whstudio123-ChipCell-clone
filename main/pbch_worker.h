@@ -288,6 +288,8 @@ static void process_msg3(unsigned half)
         ra.msg3_iters = r.iterations;
     if (r.request) {
         ra.msg3_requests++;
+        if (!ra.rehearse)
+            reached(CELL_REQUEST);
         ra.last_cause = (r.mac[6] >> 1) & 7;
         ra.last_request_half = half;
     }

@@ -13,6 +13,9 @@
 #include "esp_netif.h"
 #include "eps.h"
 #include "gateway.h"
+#include "diagnostics.h"
+#include "rf_channel.h"
+#include "progress.h"
 
 // cpu_cycles.h rejects frequency scaling and every other clock profile.
 // The ROM's tick calibration can be inaccessible while RF owns bank B.
@@ -35,7 +38,7 @@ static bool clock_ok(void)
     } while (elapsed < 5000);
     uint32_t cycles = esp_cpu_get_cycle_count() - start;
     unsigned mhz = cycles / elapsed;
-    printf("ChipCell clock_mhz=%u\n", mhz);
+    CELL_DETAIL("ChipCell clock_mhz=%u\n", mhz);
     if (mhz + 3 < S31_CPU_MHZ || mhz > S31_CPU_MHZ + 3)
         return false;
     __atomic_store_n(&verified_ticks, S31_CPU_MHZ, __ATOMIC_RELEASE);
@@ -51,7 +54,6 @@ static const char *run(void)
     if (!clock_ok())
         return "clock_failed";
     if (path == BOOT_MEASURE) {
-        puts("ChipCell phase=warmup rf=off");
 #ifdef CONFIG_CHIPCELL_LONG_REHEARSAL
         const unsigned warmup = AUTO_HALVES;
 #elif defined(CONFIG_CHIPCELL_SHIELDED_TX)
@@ -59,11 +61,13 @@ static const char *run(void)
 #else
         const unsigned warmup = PROBE_HALVES;
 #endif
+        printf("ChipCell phase=warmup rf=off ms=%u\n", warmup * 5);
         if (!replay(false, warmup))
             return "warmup_failed";
         puts("ChipCell phase=reference rf=rx");
         bool ok = calibrate();
-        printf("CAL_END ok=%d rf=off\n", ok);
+        if (ok)
+            puts("ChipCell phase=restart calibration=ready rf=off");
         fflush(stdout);
         if (!ok)
             return "no_reference";
@@ -71,8 +75,12 @@ static const char *run(void)
         esp_restart(); // Consume the result once in a fresh PHY session.
     }
 
-    printf("ChipCell ref_khz=%d pci=%d tx_hz=%d\n", record.khz, record.pci, record.tx);
-    if (!replay(false, 64) || !set_tx_hz(record.tx) || !replay(false, PROBE_HALVES))
+    printf("ChipCell phase=apply ref_khz=%d pci=%d tx_hz=%d\n", record.khz, record.pci, record.tx);
+    if (!replay(false, 64))
+        return "timing_failed";
+    if (!set_tx_hz(record.tx))
+        return "correction_failed";
+    if (!replay(false, PROBE_HALVES))
         return "timing_failed";
 #ifdef CONFIG_CHIPCELL_SHIELDED_TX
     if (path == BOOT_TX) {
@@ -80,10 +88,12 @@ static const char *run(void)
         if (!gateway_init())
             return "gateway_failed";
 #endif
-        puts("ChipCell phase=broadcast");
 #ifdef CONFIG_CHIPCELL_RAR
-        printf("EPS vectors=%u\n", eps_prepare());
+        unsigned count = eps_prepare();
+        printf("EPS vectors=%u auth=%s\n", count, count ? "ready" : "unavailable");
 #endif
+        printf("ChipCell phase=broadcast MHz=%u bandwidth_MHz=5 plmn=00101 pci=42 seconds=%u\n",
+               RF_CARRIER_MHZ, (unsigned)CONFIG_CHIPCELL_LAB_SECONDS);
         bool sent = replay(true, CONFIG_CHIPCELL_LAB_SECONDS * 200u);
 #ifdef CONFIG_CHIPCELL_RAR
         eps_close();
@@ -97,12 +107,48 @@ static const char *run(void)
     return "dry_complete";
 }
 
+uint32_t milestones[CELL_MILESTONES];
+static const char *finished;
+
 static void radio_task(void *unused)
 {
     const char *state = run();
-    printf("ChipCell state=%s rf=off\n", state);
-    fflush(stdout);
+    __atomic_store_n(&finished, state, __ATOMIC_RELEASE);
     vTaskDelete(NULL);
+}
+
+// Reuse the low-priority app_main task on CPU0. A slow USB host must
+// never block playback, the decoder or lwIP. Report each milestone once.
+static void monitor_progress(void)
+{
+    static const char *const lines[CELL_MILESTONES] = {
+        [CELL_AIR] = "ChipCell event=on_air",
+        [CELL_REQUEST] = "ChipCell event=connection_request",
+        [CELL_AUTH_OK] = "ChipCell event=authenticated",
+        [CELL_ATTACHED] = "ChipCell event=registered",
+#ifdef CONFIG_CHIPCELL_ETHERNET
+        [CELL_DATA_READY] = "ChipCell event=bearer_ready ue=172.16.0.2 mode=ethernet",
+#else
+        [CELL_DATA_READY] = "ChipCell event=bearer_ready ue=172.16.0.2 url=http://172.16.0.1/",
+#endif
+        [CELL_HTTP_GET] = "ChipCell event=http_get",
+    };
+    bool seen[CELL_MILESTONES] = {0};
+    for (;;) {
+        const char *state = __atomic_load_n(&finished, __ATOMIC_ACQUIRE);
+        for (unsigned i = 0; i < CELL_MILESTONES; i++) {
+            if (!seen[i] && __atomic_load_n(&milestones[i], __ATOMIC_RELAXED)) {
+                seen[i] = true;
+                puts(lines[i]);
+            }
+        }
+        if (state) {
+            printf("ChipCell state=%s rf=off\n", state);
+            fflush(stdout);
+            return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
 }
 
 void app_main(void)
@@ -129,4 +175,6 @@ void app_main(void)
     static StackType_t stack[6144] __attribute__((aligned(16)));
     if (!xTaskCreateStaticPinnedToCore(radio_task, "chipcell", sizeof stack, NULL, 8, stack, &task, 1))
         puts("ChipCell state=no_task_memory rf=off");
+    else
+        monitor_progress();
 }

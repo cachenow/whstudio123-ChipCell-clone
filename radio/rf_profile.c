@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  * All vendor calls run once before the timed slot engine starts. */
 
-#include <stdio.h>
+#include "diagnostics.h"
 #include "esp_phy_cert_test.h"
 #include "nvs_flash.h"
 #include "soc/soc.h"
@@ -35,7 +35,7 @@ static esp_err_t tune_lte_carrier(const char *direction)
     phy_set_freq(RF_CARRIER_MHZ, 0);
     bool recovered = rx_pll_recover(RF_CARRIER_MHZ);
     unsigned status = rx_pll_status();
-    printf("RF_CARRIER direction=%s requested_hz=%u pll_window=%u recovered=%u\n", direction, RF_CENTER_HZ,
+    CELL_DETAIL("RF_CARRIER direction=%s requested_hz=%u pll_window=%u recovered=%u\n", direction, RF_CENTER_HZ,
            status, recovered);
     return recovered && status == 0 ? ESP_OK : ESP_FAIL;
 }
@@ -159,14 +159,14 @@ esp_err_t chipcell_rf_init(chipcell_rf_profile_t *p)
     esp_rom_delay_us(10);
     unsigned i = phy_chip_i2c_readReg(0x67, 1, 4) & 63u;
     unsigned q = phy_chip_i2c_readReg(0x67, 1, 5) & 63u;
-    printf("RF_RX_FILTER nominal_mhz=13 codes=%u/%u\n", i, q);
+    CELL_DETAIL("RF_RX_FILTER nominal_mhz=13 codes=%u/%u\n", i, q);
     if (i != 60 || q != 60) {
         chipcell_rf_off();
         return ESP_FAIL;
     }
     p->rx_clock = REG_READ(0x20109c04);
     p->rx_gain = REG_READ(0x2010702c);
-    printf("RF_RX_GAIN index=%u agc_was_off=%u agc_off=%u\n", (unsigned)(p->rx_gain >> 24),
+    CELL_DETAIL("RF_RX_GAIN index=%u agc_was_off=%u agc_off=%u\n", (unsigned)(p->rx_gain >> 24),
            agc_was_off, !!(REG_READ(0x20107030) & BIT(29)));
     p->rx_request = REG_READ(0x20100890) & 0xf00;
     for (unsigned i = 0; i < p->count; i++) {
@@ -176,11 +176,11 @@ esp_err_t chipcell_rf_init(chipcell_rf_profile_t *p)
     }
 #endif
     apply_tx_operating_point(p);
-    printf("RF_TX_GAIN analog=%u digital_signed=%d filter=narrow codes=%u/%u tx_prepare_ctrl=0x%08lx "
+    CELL_DETAIL("RF_TX_GAIN analog=%u digital_signed=%d filter=narrow codes=%u/%u tx_prepare_ctrl=0x%08lx "
            "actual_dbm=uncalibrated\n",
            RF_TX_ANALOG_INDEX, RF_TX_DIGITAL_GAIN_SIGNED, RF_TX_FILTER_CODE, RF_TX_FILTER_CODE,
            (unsigned long)p->tx_power_ctrl);
-    printf("RF_CHANNEL channel=%u center_hz=%u rx_native_msps=16 tx_native_msps=16\n", RF_CHANNEL,
+    CELL_DETAIL("RF_CHANNEL channel=%u center_hz=%u rx_native_msps=16 tx_native_msps=16\n", RF_CHANNEL,
            RF_CENTER_HZ);
     return ESP_OK;
 }

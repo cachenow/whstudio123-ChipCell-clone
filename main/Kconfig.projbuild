@@ -1,4 +1,11 @@
 menu "ChipCell"
+    config CHIPCELL_VERBOSE
+        bool "Detailed calibration, radio and protocol counters"
+        default n
+        help
+            Also print per-frame MIB measurements and full timing reports.
+            Playback statistics are drained after the radio stops.
+
     config CHIPCELL_ETHERNET
         bool "Experimental Ethernet uplink instead of the local HTTP page (YT8531)"
         default n
@@ -9,10 +16,9 @@ menu "ChipCell"
 
     config CHIPCELL_SHIELDED_TX
         bool "Enable a single timed broadcast on boot (shielded lab only)"
-        default n
+        default y
         help
-            Keep this disabled for receive and timing checks. Enabling it
-            allows a calibration tone and one LTE broadcast (default 2500 MHz)
+            Allows a calibration tone and one LTE broadcast (default 2500 MHz)
             after a valid correction and successful rehearsal. Every power-on
             or external reset can start another run. The board cannot sense
             whether the RF path is isolated.
@@ -29,18 +35,15 @@ menu "ChipCell"
 
     config CHIPCELL_LONG_REHEARSAL
         bool "Run the full 60-second timing rehearsal before RX calibration"
-        default y if CHIPCELL_SHIELDED_TX
         default n
         help
-            RX-only boots normally rehearse for two seconds. Enable this for
-            extended timing and thermal measurements. Broadcast builds default
-            to 60 seconds. Disable for a single 10.24-second SFN cycle.
+            Extend the normal 10.24-second SFN cycle for timing measurements.
 
     config CHIPCELL_LAB_SECONDS
         int "Duration of a shielded lab run (seconds)"
         depends on CHIPCELL_SHIELDED_TX
         range 60 3600
-        default 600
+        default 60
 
     config CHIPCELL_PRACH
         bool "Listen for LTE random access preambles in odd radio frames"

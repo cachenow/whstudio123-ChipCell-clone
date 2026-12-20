@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "page.h"
+#include "progress.h"
 #include "lwip/tcp.h"
 #include <stdio.h>
 #include <string.h>
@@ -94,8 +95,10 @@ static err_t receive(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
     }
     if (head)
         heads++;
-    else
+    else {
         gets++;
+        reached(CELL_HTTP_GET);
+    }
     return finish(c, page, head ? sizeof(OK) - 1 : sizeof page - 1);
 }
 

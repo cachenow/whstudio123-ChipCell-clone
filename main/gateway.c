@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gateway.h"
+#include "progress.h"
+#include "diagnostics.h"
 #include "bearer.h"
 #include "lwip/ip4.h"
 #ifdef CONFIG_CHIPCELL_ETHERNET
@@ -160,6 +162,7 @@ static bool activate(void)
         return false;
     }
     sessions++;
+    reached(CELL_DATA_READY);
     return true;
 }
 
@@ -294,7 +297,7 @@ static void report(void *unused)
     page_report();
 #endif
     initialized = false;
-    printf("EGRESS lanes=%u icmp=%u/%u tcp=%u/%u udp=%u/%u\n", rx[STREAM].slot ? LANES : 1,
+    CELL_DETAIL("EGRESS lanes=%u icmp=%u/%u tcp=%u/%u udp=%u/%u\n", rx[STREAM].slot ? LANES : 1,
            accepted[ECHO], rejected[ECHO], accepted[STREAM], rejected[STREAM],
            accepted[DATAGRAM], rejected[DATAGRAM]);
     printf("GATEWAY sessions=%u input=%u output=%u dropped=%u offline=%u dns=%u\n", sessions, injected,

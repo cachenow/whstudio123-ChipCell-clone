@@ -9,7 +9,7 @@
 #else
 #define SHIELDED_TX 0
 #endif
-#include <stdio.h>
+#include "diagnostics.h"
 #include <math.h>
 #include "esp_cpu.h"
 #include "esp_attr.h"
@@ -132,9 +132,10 @@ static bool survey(int khz, boot_record *out, int64_t deadline, bool *clean)
 {
     bool prior = *clean;
     *clean = false;
+    printf("ChipCell phase=scan khz=%d\n", khz);
     int lo = (khz + 500) / 1000;
     if (!tune(lo)) {
-        printf("CAL pll_fail=%d\n", lo);
+        printf("ChipCell scan_failed khz=%d reason=pll\n", khz);
         return false;
     }
     volatile uint32_t *buf = (void *)RF_BANK_B;
@@ -199,11 +200,15 @@ static bool survey(int khz, boot_record *out, int64_t deadline, bool *clean)
         ticks += (uint32_t)(start - prev);
         prev = start;
         for (int i = 0; i < 4; i++)
-            if (buf[CAPACITY + i] != sentinel)
+            if (buf[CAPACITY + i] != sentinel) {
+                printf("ChipCell scan_failed khz=%d reason=adc_overrun\n", khz);
                 return false;
+            }
         for (int i = SETTLE; i < SETTLE + RX_WORDS; i++)
-            if (buf[i] == sentinel)
+            if (buf[i] == sentinel) {
+                printf("ChipCell scan_failed khz=%d reason=adc_gap\n", khz);
                 return false;
+            }
         good++;
         reading hit;
         unsigned begin = esp_cpu_get_cycle_count();
@@ -257,7 +262,7 @@ static bool survey(int khz, boot_record *out, int64_t deadline, bool *clean)
         probes = 0;
         root = hit.pci % 3;
         locked_pci = hit.pci;
-        printf("CAL_MIB khz=%d pci=%d rb=%d ports=%d sfn=%d cfo=%.1f pss=%.2f sss=%.2f crs=%.2f\n", khz,
+        CELL_DETAIL("CAL_MIB khz=%d pci=%d rb=%d ports=%d sfn=%d cfo=%.1f pss=%.2f sss=%.2f crs=%.2f\n", khz,
                hit.pci, hit.rb, hit.ports, hit.sfn, hit.hz, hit.pss, hit.sss, hit.crs);
         tracked = true;
         // Spend the remaining shared budget on a nearly complete window
@@ -284,13 +289,17 @@ static bool survey(int khz, boot_record *out, int64_t deadline, bool *clean)
         stable = true;
         break;
     }
-    printf("CAL_GAIN final=%d blind=%d\n", alternate_gain ? 78 : 71, blind);
-    printf("CAL_WINDOW n=%d used=%d mad=%.1f drift=%.1f span=%.1f first_ms=%d\n",
+    if (!stable)
+        printf("ChipCell scan_failed khz=%d reason=%s decoded=%d misses=%u\n", khz,
+               !good ? "capture" : !decoded ? "no_mib" : rejected ? "unstable" : "short_window",
+               decoded, misses);
+    CELL_DETAIL("CAL_GAIN final=%d blind=%d\n", alternate_gain ? 78 : 71, blind);
+    CELL_DETAIL("CAL_WINDOW n=%d used=%d mad=%.1f drift=%.1f span=%.1f first_ms=%d\n",
            window.count, result.used, result.mad, result.drift, result.span, first_ms);
-    printf("CAL_IPC busy=%u recovered=%u\n", ipc_busy, ipc_recovered);
-    printf("CAL_DIAG misses=%u words=%u us=%u peak=%.3f sss=%.3f pci=%d\n", misses, last_count,
+    CELL_DETAIL("CAL_IPC busy=%u recovered=%u\n", ipc_busy, ipc_recovered);
+    CELL_DETAIL("CAL_DIAG misses=%u words=%u us=%u peak=%.3f sss=%.3f pci=%d\n", misses, last_count,
            last_cycles / S31_CPU_MHZ, best, sss, pci);
-    printf("CAL_RX khz=%d captures=%d tracked=%d hints=%d pss=%d pbch_attempts=%d decoded=%d used=%d "
+    CELL_DETAIL("CAL_RX khz=%d captures=%d tracked=%d hints=%d pss=%d pbch_attempts=%d decoded=%d used=%d "
            "rejected_windows=%d max_dsp_us=%u reacquire=%d ms=%u\n",
            khz, good, tracking, hints, pss, pbch, decoded, result.used, rejected, peak / S31_CPU_MHZ,
            searches, (unsigned)((esp_timer_get_time() - started) / 1000));
@@ -309,7 +318,7 @@ enum boot_path cal_resume(boot_record *out)
     pending.magic = 0;
     bool cold = reason == ESP_RST_POWERON || reason == ESP_RST_EXT || reason == ESP_RST_USB;
     enum boot_path path = boot_take(out, cold, reason == ESP_RST_SW, SHIELDED_TX);
-    printf("BOOT reset=%d path=%d auto_lab=%d\n", reason, path, SHIELDED_TX);
+    CELL_DETAIL("BOOT reset=%d path=%d auto_lab=%d\n", reason, path, SHIELDED_TX);
     return path;
 }
 
@@ -353,7 +362,7 @@ static bool saved_reference(boot_record *r, bool fresh)
          boot_check(&check.ref) == h.ref.check;
     if (ok && !fresh) {
         *r = h.ref;
-        printf("CAL_HOLDOVER use=%u limit=%u tx_hz=%d age=unknown hints=%u\n",
+        printf("CAL_HOLDOVER source=cached use=%u limit=%u tx_hz=%d age=unknown hints=%u\n",
                (unsigned)h.used, HOLD_LIMIT, r->tx, hint.n);
     }
 done:
@@ -387,11 +396,11 @@ bool calibrate(void)
     bool clean = true;
     bool ok = survey(2330000, &record, deadline, &clean) ||
               (esp_timer_get_time() < deadline && survey(2624600, &record, deadline, &clean));
-    printf("CAL_TIME ms=%u\n", (unsigned)((esp_timer_get_time() - started) / 1000));
+    CELL_DETAIL("CAL_TIME ms=%u\n", (unsigned)((esp_timer_get_time() - started) / 1000));
     chipcell_rf_off();
     if (ok) {
-        printf("CAL_RESULT khz=%d pci=%d hz=%.1f span=%.1f tx_hz=%d provisional=1\n", record.khz,
-               record.pci, record.hz10 / 10., record.spread10 / 10., record.tx);
+        printf("CAL_RESULT source=fresh khz=%d pci=%d rb=%d hz=%.1f span=%.1f tx_hz=%d\n",
+               record.khz, record.pci, record.rb, record.hz10 / 10., record.spread10 / 10., record.tx);
         record.check = boot_check(&record);
         record.magic = BOOT_MAGIC;
 #ifdef CONFIG_CHIPCELL_HOLDOVER

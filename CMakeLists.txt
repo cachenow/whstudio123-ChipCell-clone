@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.22)
 set(COMPONENTS main)
 set(SUPPORTED_TARGETS esp32s31)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)

@@ -14,6 +14,8 @@
 #include "replay.h"
 #include "bank_digest.h"
 #include "rf_channel.h"
+#include "diagnostics.h"
+#include "progress.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -541,6 +543,8 @@ bool replay(bool rf, unsigned halves)
                 submitted++;
             }
 #endif
+            if (rf && h == 0)
+                reached(CELL_AIR);
             done++;
         }
     }
@@ -568,15 +572,17 @@ bool replay(bool rf, unsigned halves)
 #endif
     if (!ok)
         printf("PLAY_FAIL gate_late_cycles=%d length_error_cycles=%d\n", gate_error, play_error);
-    printf("PLAY_TIME poll_span_max=%u stale_before=%u end_late_max=%u internal_min=%u\n",
+    CELL_DETAIL("PLAY_TIME poll_span_max=%u stale_before=%u end_late_max=%u internal_min=%u\n",
            sample_gap, stale_clock, late_clock,
            (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-    printf("MEM worker_stack_min=%u scheduler_stack_min=%u heap_free=%u heap_min=%u\n",
+    CELL_DETAIL("MEM worker_stack_min=%u scheduler_stack_min=%u heap_free=%u heap_min=%u\n",
            (unsigned)uxTaskGetStackHighWaterMark(renderer), (unsigned)uxTaskGetStackHighWaterMark(NULL),
            (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size());
     if (!ok)
         failed = true;
-    printf(
+    if (!CELL_VERBOSE && (rf || !ok))
+        printf("PLAY rf=%u halves=%u/%u reason=%s ok=%u\n", rf, done, halves, ok ? "complete" : reason, ok);
+    CELL_DETAIL(
         "PLAY rf=%u MHz=%u halves=%u/%u pbch_max_cycles=%u cached=%u lead_max_cycles=%u tail_max_cycles=%u "
         "fill_max_cycles=%u budget_cycles=%u start_late_max_cycles=%u reason=%s published=%u ok=%u\n",
         rf, RF_CARRIER_MHZ, done, halves, ok ? render_max : 0, p.cached, copy_max, tail_max, fill_max,
