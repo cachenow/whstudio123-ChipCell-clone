@@ -52,6 +52,14 @@ menu "ChipCell"
             retransmissions and reassemble one initial SRB1 message.
             EPS requires a provisioned test subscriber in NVS.
 
+    config CHIPCELL_UL_TRACE
+        bool "Collect single-UE uplink timing and pilot diagnostics"
+        depends on CHIPCELL_RAR
+        default n
+        help
+            Save 128 decode events and two reference symbols from one failed
+            UL-SCH block in low-power SRAM. Print only after RF shutdown.
+
     config CHIPCELL_IP
         bool "Single-user IPv4 bearer and Ethernet NAPT"
         depends on CHIPCELL_RAR && CHIPCELL_ETHERNET && LWIP_IPV4 && LWIP_ICMP && MBEDTLS_HARDWARE_AES

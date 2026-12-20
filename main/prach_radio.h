@@ -6,16 +6,20 @@
 enum { RA_CAP = 13696, RA_GUARD = 4 };
 _Static_assert(RA_WORDS + 512 < RA_CAP && RA_CAP + RA_GUARD <= TAIL * PAGE, "ADC bank B bounds");
 
-static void select_rx(const chipcell_rf_profile_t *p)
+static void select_rx(const chipcell_rf_profile_t *p, unsigned gain)
 {
-    REG_WRITE(0x20100890, (REG_READ(0x20100890) & ~0xf00u) | p->rx_request);
-    REG_CLR_BIT(0x2010702c, BIT(23));
+    // Same restore order as babyLTE S31 duplex (1965f79). Keep TX
+    // gated off during PBUS updates and never release manual RX gain.
+    uint32_t state = REG_READ(0x20100890) & ~0xf00u;
+    REG_WRITE(0x20100890, state | 0xa00u);
     for (unsigned i = 0; i < p->count; i++) {
         uint32_t c = p->rx_commands[i];
         phy_pbus_force_test((c >> 2) & 15, (c >> 15) & 3, (c >> 6) & 511);
     }
     REG_WRITE(0x20109c04, p->rx_clock);
-    REG_WRITE(0x2010702c, p->rx_gain);
+    REG_WRITE(0x2010702c, gain);
+    REG_WRITE(0x20100890, state | (p->rx_request & 0xc00u) | 0x200u);
+    REG_WRITE(0x20100890, state | p->rx_request);
 }
 
 static bool IRAM_ATTR adc_window(unsigned when, bool rf, unsigned words, unsigned cap)
@@ -85,7 +89,7 @@ static bool listen_sf3(playback *p, const chipcell_rf_profile_t *profile, unsign
     const uint32_t sentinel = 0xa55aa55au;
     volatile uint32_t *b = p->b;
     if (rf) {
-        select_rx(profile);
+        select_rx(profile, profile->rx_gain);
         b[RA_SETTLE] = b[RA_WORDS - 1] = sentinel;
     } else {
         for (unsigned i = 0; i < RA_CAP; i++)
@@ -202,7 +206,10 @@ static bool listen_sf7(playback *p, const chipcell_rf_profile_t *profile, unsign
     const uint32_t sentinel = 0xa55aa55au;
     volatile uint32_t *b = p->b;
     if (rf) {
-        select_rx(profile);
+        // The UE power ramp on PRACH need not apply to PUCCH / PUSCH.
+        // Limit the higher receive index to the scheduled SF7 window.
+        unsigned gain = (profile->rx_gain & 0xffffffu) | (60u << 24);
+        select_rx(profile, gain);
         b[256] = b[MSG3_WORDS - 1] = sentinel;
     } else {
         for (unsigned i = 0; i < CAP; i++)
@@ -248,7 +255,8 @@ static bool listen_sf7(playback *p, const chipcell_rf_profile_t *profile, unsign
         }
         return schedule_block(p, h, at, reason);
     }
-    ra.job_round = ra.round;
+    trace_adc(b);
+    ra.job_round = kind == SF7_MSG3 ? ra.msg3_round : ra.round;
     ra.job_number = ra.session_blocks;
     msg3_collect(&capture.msg3, b, ra.lag16);
     // CPU0 only reads capture.msg3. CPU1 may restore bank B concurrently.
@@ -328,7 +336,15 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
     ra.phich_nack += !ack;
     if (ack && (decision & 2)) {
         ra.refresh = 0;
-        ra.setup_due = h + 1;
+        // A retry can move us into an odd frame. Use the next odd SF4
+        // for Msg4, leaving the lead of every even frame undisturbed.
+        ra.setup_due = h + (h % 4 == 1 ? 1 : 3);
+    } else if (!ack && ready && ra.msg3_round < 3 && (h + 2) % HALF_COUNT != 15 &&
+               h + 6 < halves && !ra.refresh) {
+        // SIB2 maxHARQ-Msg3Tx=4. TDD1 SF7 is repeated every 10 ms.
+        ra.msg3_round++;
+        ra.msg3_retries++;
+        ra.msg3_due = h + 2;
     }
 }
 
@@ -403,10 +419,14 @@ static bool ra_finish(bool rf)
            rf, ra.captures, ra.skipped, ra.complete, ra.detections, ra.strongest, ra.clip_max, ra.count,
            ra.lag_max, ra.restore_max, ra.detect_max);
 #ifdef CONFIG_CHIPCELL_RAR
+    trace_dump();
     printf("EPS begin=%u auth=%u nas=%u as=%u reconfigured=%u registered=%u rejected=%u blocks=%u "
            "max_cycles=%u\n",
            cell.attempts, cell.auth, cell.nas_ok, cell.as_ok, cell.recfg, cell.registered, cell.rejected,
            cell.blocks, cell.cycles);
+    printf("EPS_AUTH envelope=%u header=%u type=%u\n", cell.protected_auth, cell.auth_header, cell.auth_type);
+    printf("EPS_REPORT failed_stage=%u bytes=%u auth_failure=%u cause=%u\n",
+           cell.failed_stage, cell.failed_length, cell.auth_failure, cell.failure_cause);
     printf("LINK direct=%u refresh=%u skipped=%u active=%u\n", ra.direct, ra.advances, ra.ta_skip,
            cell.ctx.stage == EPS_REGISTERED);
 #ifdef CONFIG_CHIPCELL_IP
@@ -415,6 +435,9 @@ static bool ra_finish(bool rf)
            drb_stats.bytes_down, drb_stats.gaps, drb_stats.duplicates, drb_stats.invalid, drb_stats.dropped);
 #endif
     reset_link();
+    printf("RRC_REEST config=%u handover=%u other=%u spare=%u\n",
+           ra.reest[0], ra.reest[1], ra.reest[2], ra.reest[3]);
+    printf("MSG3_HARQ retries=%u recovered=%u\n", ra.msg3_retries, ra.msg3_recovered);
     printf("MSG3 rf=%u captures=%u missed=%u analyzed=%u dmrs=%u crc=%u requests=%u max_iter=%u "
            "collect_max_cycles=%u dsp_max_cycles=%u last_half=%u last_cause=%u\n",
            rf, ra.msg3_captures, ra.msg3_missed, ra.msg3_decoded, ra.msg3_dmrs, ra.msg3_crc, ra.msg3_requests,
@@ -449,7 +472,7 @@ static bool ra_finish(bool rf)
                  ra.ul_captures != ra.grants + ra.retries || ra.ul_ack + ra.ul_nack != ra.ul_captures ||
                  ra.ul_ack != ra.ul_crc + ra.ul_forced)))
         return false;
-    if (!rf && (ra.phich_late || ra.setup_late || ra.setup_aborted || !ra.setup_played ||
+    if (!rf && (ra.msg3_iters != 6 || ra.phich_late || ra.setup_late || ra.setup_aborted || !ra.setup_played ||
                 ra.setup_played != ra.phich_ack || ra.phich_ack + ra.phich_nack != ra.msg3_captures))
         return false;
     if (ra.msg3_captures != ra.msg3_decoded ||

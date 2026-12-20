@@ -11,6 +11,8 @@ typedef struct {
     eps_packet down;
     unsigned offset, sn, length, last_lcid, ack[2];
     bool waiting, new_input, ready, active;
+    unsigned protected_auth, auth_header, auth_type;
+    unsigned failed_stage, failed_length, auth_failure, failure_cause;
     unsigned attempts, auth, nas_ok, as_ok, recfg, registered, rejected, blocks, cycles;
 } exchange;
 static exchange cell;
@@ -70,11 +72,30 @@ static void advance_link(void)
         cell.offset = 0;
         if (initial)
             cell.attempts++;
+        unsigned stage = cell.ctx.stage;
         bool ok = initial ? eps_start(&cell.ctx, ra.rx.data, cell.length, &cell.down)
                           : eps_next(&cell.ctx, cell.last_lcid, ra.rx.data, cell.length, &cell.down);
+        // Keep only cause codes. No identities, RES or AUTS in diagnostics.
+        if (stage == EPS_AUTH && cell.length >= 11) {
+            const uint8_t *nas = ra.rx.data + 1;
+            cell.auth_header = nas[0];
+            if (cell.length >= 17 && nas[0] == 0x17) {
+                cell.protected_auth += ok;
+                nas += 6;
+            }
+            if (nas[0] == 7) {
+                cell.auth_type = nas[1];
+                if (nas[1] == 0x5c) {
+                    cell.auth_failure++;
+                    cell.failure_cause = nas[2];
+                }
+            }
+        }
         connection_clear(&ra.rx);
         if (!ok) {
             cell.rejected++;
+            cell.failed_stage = stage;
+            cell.failed_length = cell.length;
             reset_link();
             goto done;
         }

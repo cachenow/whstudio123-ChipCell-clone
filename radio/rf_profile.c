@@ -146,8 +146,28 @@ esp_err_t chipcell_rf_init(chipcell_rf_profile_t *p)
     REG_WRITE(0x2010900c, 0);
     REG_WRITE(HP_SYSTEM_TCM_DATA_DUMP_CTRL_REG, 0);
 #ifdef CONFIG_CHIPCELL_PRACH
+    // Disable automatic gain changes only for timed duplex operation.
+    unsigned agc_was_off = !!(REG_READ(0x20107030) & BIT(29));
+    REG_SET_BIT(0x20107030, BIT(29));
+    __asm__ volatile("fence rw,rw" ::: "memory");
+    // The RX and TX filter pairs are independent. Set the same nominal
+    // 13 MHz RX width as the Pi eNB before taking the receive snapshot.
+    for (unsigned reg = 4; reg <= 5; reg++) {
+        unsigned old = phy_chip_i2c_readReg(0x67, 1, reg);
+        phy_chip_i2c_writeReg(0x67, 1, reg, (old & ~63u) | 60u);
+    }
+    esp_rom_delay_us(10);
+    unsigned i = phy_chip_i2c_readReg(0x67, 1, 4) & 63u;
+    unsigned q = phy_chip_i2c_readReg(0x67, 1, 5) & 63u;
+    printf("RF_RX_FILTER nominal_mhz=13 codes=%u/%u\n", i, q);
+    if (i != 60 || q != 60) {
+        chipcell_rf_off();
+        return ESP_FAIL;
+    }
     p->rx_clock = REG_READ(0x20109c04);
     p->rx_gain = REG_READ(0x2010702c);
+    printf("RF_RX_GAIN index=%u agc_was_off=%u agc_off=%u\n", (unsigned)(p->rx_gain >> 24),
+           agc_was_off, !!(REG_READ(0x20107030) & BIT(29)));
     p->rx_request = REG_READ(0x20100890) & 0xf00;
     for (unsigned i = 0; i < p->count; i++) {
         uint32_t c = p->tx_commands[i];

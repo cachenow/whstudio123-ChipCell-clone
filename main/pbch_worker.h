@@ -67,8 +67,10 @@ typedef struct {
     unsigned gaps, duplicates, invalid, overflow;
     connection_rx rx;
     int8_t history[252];
+    unsigned msg3_round, msg3_retries, msg3_recovered;
     unsigned msg3_due, msg3_captures, msg3_missed, msg3_collect_max;
     unsigned msg3_decoded, msg3_dmrs, msg3_crc, msg3_requests, msg3_max, msg3_iters;
+    unsigned reest[4];
     unsigned last_request_half, last_cause;
     // CPU0 publishes the CRC decision before synthesizing SF4. CPU1
     // consumes only an exact half-frame match, then checks busy for IQ.
@@ -100,8 +102,10 @@ static union {
 _Static_assert(sizeof capture == sizeof(prach_window), "extra RX buffer");
 #ifdef CONFIG_CHIPCELL_RAR
 #include "access.h"
+#include "ul_trace.h"
 // Only CPU0 touches the soft history. A new SR starts a fresh RLC window.
 // The release store publishes both the decision and the exact capture epoch.
+static const uint8_t rv[] = {0, 2, 3, 1};
 static void process_ul(unsigned half)
 {
     unsigned start = esp_cpu_get_cycle_count();
@@ -111,7 +115,6 @@ static void process_ul(unsigned half)
         ra.rx.raw = cell.active;
         ra.rx.lcid = 0;
     }
-    static const uint8_t rv[] = {0, 2, 3, 1};
     msg3_result r = pusch_receive(&capture.msg3, tx_hz(), rv[round], ra.history);
     ra.ul_decoded++;
     ra.ul_crc += r.crc_ok;
@@ -170,6 +173,7 @@ static void process_ul(unsigned half)
     unsigned cycles = esp_cpu_get_cycle_count() - start;
     if (cycles > ra.ul_max)
         ra.ul_max = cycles;
+    trace_pusch(half, &r, round, result);
     if (done) {
         if (force) {
             if (status_render(&capture.rar, number))
@@ -190,7 +194,10 @@ static void process_ul(unsigned half)
 static void process_msg3(unsigned half)
 {
     unsigned start = esp_cpu_get_cycle_count();
-    msg3_result r = msg3_decode(&capture.msg3, tx_hz());
+    // The entire SF7 process, including its 252 soft bits, is exclusive
+    // to one grant. RV0 clears history even when pilot detection fails.
+    unsigned round = ra.job_round;
+    msg3_result r = msg3_receive(&capture.msg3, tx_hz(), rv[round], ra.history);
     // In rehearsal force both ACK and NACK paths independently of the
     // artificial ADC pattern. A real grant always uses the actual CRC.
     // Count attempts: continuous grants may always return at the same phase.
@@ -201,9 +208,14 @@ static void process_msg3(unsigned half)
     unsigned elapsed = esp_cpu_get_cycle_count() - start;
     if (elapsed > ra.msg3_max)
         ra.msg3_max = elapsed;
+    trace_pusch(half, &r, 4 + round, r.request);
+    ra.msg3_recovered += round && r.crc_ok;
     ra.msg3_decoded++;
-    ra.msg3_dmrs += r.pilot_score >= 300;
+    ra.msg3_dmrs += r.pilot_score >= PUSCH_MIN_COHERENCE;
     ra.msg3_crc += r.crc_ok;
+    // UL-CCCH r8, 3 selector bits, 41 identity bits, cause and spare.
+    if (r.crc_ok && !r.mac[0] && !(r.mac[1] & 0xe0) && !(r.mac[6] & 3))
+        ra.reest[(r.mac[6] >> 2) & 3]++;
     if (r.iterations > ra.msg3_iters)
         ra.msg3_iters = r.iterations;
     if (r.request) {
@@ -218,7 +230,7 @@ static void process_msg3(unsigned half)
             memcpy(id, r.mac + 1, sizeof id);
         unsigned begin = esp_cpu_get_cycle_count();
         if (setup_render(&capture.rar, id))
-            ra.setup_ready = half + 1;
+            ra.setup_ready = half + (half % 4 == 1 ? 1 : 3);
         unsigned cycles = esp_cpu_get_cycle_count() - begin;
         if (cycles > ra.setup_render_max)
             ra.setup_render_max = cycles;

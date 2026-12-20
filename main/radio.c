@@ -110,6 +110,7 @@ bool replay(bool rf, unsigned halves)
 #endif
     rar_tx_init();
     ra.rehearse = !rf;
+    pusch_rehearsal(ra.rehearse);
 #endif
 #else
     enum { IDLE_HALF = 10 };
@@ -233,7 +234,7 @@ bool replay(bool rf, unsigned halves)
                     ra.ta_skip++;
                 }
             }
-            bool occupied = data || refresh || ra.dl_due || ra.sr_until || ra.ul_due || ra.pending ||
+            bool occupied = data || refresh || ra.msg3_due || ra.setup_due || ra.dl_due || ra.sr_until || ra.ul_due || ra.pending ||
                             ra.status_due || kind == SF7_SR || kind == SF7_UL;
             bool setup = ra.setup_due && ra.setup_due == h;
             bool feedback = false;
@@ -311,8 +312,14 @@ bool replay(bool rf, unsigned halves)
                     ra.dl_ndi = !ra.dl_ndi;
                     tail_points = RAR_POINTS;
                     resume = h + 1 < halves;
-                    if (cell.waiting)
-                        ra.sr_until = h + 16;
+                    if (cell.waiting) {
+                        // The final DL segment solicits an uplink response.
+                        // Allow time for SIM processing with further small
+                        // grants when the first PDU carries only a STATUS.
+                        ra.session_blocks = 0;
+                        ra.pending = true;
+                        ra.direct++;
+                    }
                 } else if (cell.waiting) {
                     // Reconfiguration complete precedes a separate Attach Complete.
                     ra.session_blocks = 0;
@@ -390,10 +397,16 @@ bool replay(bool rf, unsigned halves)
             else if (setup && tail_points == RAR_POINTS) {
                 ra.setup_played++;
                 ra.dl_ndi = false;
-                ra.sr_until = h + 16; // Msg4 configures at most eight SR attempts, 10 ms apart.
+                // SetupComplete is mandatory. Grant SF7 directly on the first legal
+                // opportunity instead of relying on reception of a one-bit SR.
+                ra.ndi = false;
+                ra.session_blocks = 0;
+                ra.pending = true;
+                ra.direct++;
             } else if (!data && tail_points == RAR_POINTS) {
                 record_response(h, RAR_PLAYED);
                 ra.played++;
+                ra.msg3_round = 0;
                 ra.msg3_due = h + 2;
             }
 #endif
