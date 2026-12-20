@@ -2,18 +2,29 @@
 
 [English](architecture.md) · **简体中文** · [ChipCell 首页](../README.zh-CN.md)
 
-固件把固定的小区参数、系统信息和编码掩码存进 Flash。CPU1 按时装载和切换两块射频 RAM，CPU0 处理接收数据并生成随手机和帧号变化的应答。下图从手机请求网页的角度标出处理环节。
+[整机架构与 TDD 帧结构](figures/architecture.zh-CN.svg) · [放大查看射频链路图](figures/radio-paths.zh-CN.svg)
 
-```mermaid
-flowchart TD
-  UE["手机"] <-->|"B41 TDD"| RF["S31 RF"]
-  RF <--> PHY["LTE PHY"]
-  PHY <--> L2["MAC · RLC · PDCP"]
-  L2 <-->|"信令"| EPS["RRC · NAS · EPS"]
-  L2 <-->|"DRB1"| IP["lwIP"]
-  IP <-->|"默认"| HTTP["本地网页"]
-  IP <-->|"可选"| NAT["以太网转发"]
-```
+手机打开本地网页时，CPU1 在指定的上行时隙采集一小段 IQ。CPU0 解码后把 IP 包交给 [lwIP](../main/gateway.c)。[HTTP 服务](../main/page.c)返回固定网页，CPU0 逐块生成下行应答，CPU1 在发射时刻到来前把波形装入射频内存。
+
+[![启动时用外部参考校频，发射时组合三路波形，接收时分别处理 PRACH 与 PUSCH。紫色反馈线从有效上行数据回到接收混频器。](figures/radio-paths.zh-CN.svg)](figures/radio-paths.zh-CN.svg)
+
+## 采样率在哪里改变？
+
+**5 MHz** 是 LTE 信道带宽。射频硬件每秒播放或采集 **1600 万个复采样点**。为了节省算力，ChipCell 把固定信号预先做成波形页，只对中心频带内随帧号或应答内容变化的资源块做 **1.92 Msps** 的实时计算。
+
+| 下行信号来源 | 如何送到射频前端 |
+| --- | --- |
+| 同步信号、参考信号和系统信息 | [`preload` 和 `fill`](../main/replay.c) 按 80 ms 周期复用 16 Msps 的波形页。每 200 Hz 的频偏补偿正好在 5 ms 内转一圈，因此同一半帧位置上的波形页可以复用旋转结果。 |
+| 物理广播信道 PBCH | CPU0 按系统帧号取出四个符号。[`render_pbch`](../main/replay.c) 用 25 相 FIR 从 1.92 插值到 16 Msps，每个输出点用 12 个抽头，相位索引每次前进 3。随后在 16 Msps 做数字频偏补偿，CPU1 把结果[叠加到 A 区](../radio/rf_copy.S)。 |
+| 随机接入应答、信令和用户数据 PDSCH | CPU0 映射 3 或 5 个 PRB，做 128 点逆变换、加循环前缀，[在 1.92 Msps 完成频偏补偿](../main/rar_tx.c)。CPU1 在 [`rar_mix`](../main/replay.c) 里按 25/3 做线性插值，直接叠加到 B 区已准备好的波形上。 |
+
+[发射侧 RC 滤波器](esp32s31-rc-filter.zh-CN.md)作用于合成后的信号。窄模式 60/60 调节的是模拟频响，前面两种插值处理的是数字采样点。
+
+## 手机能帮助校正什么？
+
+- **开机校频**时，[参考接收机](../main/cal.c)测量隔离的 LTE 参考信号。结果通过校验并软重启后，固件用 [`tx_hz`](../main/radio.c) 补偿发射载波、修正 5 ms 半帧间隔，同时设定接收混频的初始补偿。
+- **进入接收窗口**时，[CPU1](../main/prach_radio.h) 把 B 区临时交给 ADC，提取所需样点到片内 SRAM，再恢复下行波形页。SF3 随机接入前导按对取样。SF7 的 PUSCH 由 [`msg3_collect`](../main/msg3.c) 去循环前缀，每个输出点取四点平均。CPU0 处理这份快照时，射频硬件就可以重新使用 B 区。
+- **手机注册后**，CPU0 比较两个上行导频符号（DMRS）的相位。沿紫色虚线可以看到，只有导频相干度达标且 CRC 正确的数据块才会影响[下一次 PUSCH 接收混频](../main/pbch_worker.h)。手机自身跟随基站下行，这里测到的是相对漂移。发射端保持开机时的补偿值。
 
 ## 如何核对校频结果
 

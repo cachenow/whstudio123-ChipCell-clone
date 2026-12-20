@@ -1,0 +1,194 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1120" viewBox="0 0 1200 1120" role="img" aria-labelledby="title description" xml:lang="en" font-family="DejaVu Sans, Noto Sans CJK SC, Microsoft YaHei, sans-serif">
+<title id="title">ChipCell radio paths</title>
+<desc id="description">Reference calibration sets tx_hz. Fixed pages, FIR-interpolated PBCH and linearly interpolated PDSCH meet in RF memory. Only the registered uplink uses DMRS feedback.</desc>
+<rect x="0" y="0" width="1200" height="1120" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<g id="heading" transform="translate(0 0)">
+<rect x="0" y="0" width="1200" height="83" rx="0" fill="#122942" stroke="none" stroke-width="1.5"/>
+<path d="M37 20 v-5 M37 62 v5 M29 28 h-5 M72 28 h5" fill="none" stroke="#80d3ee" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M46 20 v-5 M46 62 v5 M29 37 h-5 M72 37 h5" fill="none" stroke="#80d3ee" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M55 20 v-5 M55 62 v5 M29 46 h-5 M72 46 h5" fill="none" stroke="#80d3ee" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M64 20 v-5 M64 62 v5 M29 55 h-5 M72 55 h5" fill="none" stroke="#80d3ee" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="30" y="21" width="41" height="41" rx="6" fill="#122942" stroke="#80d3ee" stroke-width="2.5"/>
+<path d="M37 43 h5 l4 -11 7 19 5 -12 3 4 h4" fill="none" stroke="#8af3d1" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="96" y="53" font-size="30" fill="#ffffff" font-weight="700" text-anchor="start">ChipCell   /   Radio signal paths</text>
+<text x="1171" y="51" font-size="19" fill="#c7e6f6" font-weight="700" text-anchor="end">ESP32-S31   ·   LTE TDD   ·   16 Msps</text>
+</g>
+<g id="reference-calibration" transform="translate(0 0)">
+<rect x="28" y="109" width="41" height="34" rx="7" fill="#8b5105" stroke="none" stroke-width="1.5"/>
+<text x="48" y="133" font-size="19" fill="#ffffff" font-weight="700" text-anchor="middle">01</text>
+<text x="83" y="134" font-size="23" fill="#8b5105" font-weight="700" text-anchor="start">Start-up calibration</text>
+<text x="1172" y="133" font-size="17" fill="#415c72" font-weight="700" text-anchor="end">Isolated LTE reference   /   RX only</text>
+<rect x="28" y="161" width="245" height="80" rx="10" fill="#ffffff" stroke="#c9d8e4" stroke-width="1.5"/>
+<text x="150.5" y="197.0" font-size="19" fill="#102c45" font-weight="700" text-anchor="middle">Reference ADC</text>
+<text x="150.5" y="222.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">2330.0 / 2624.6 MHz</text>
+<rect x="310" y="161" width="244" height="80" rx="10" fill="#ffffff" stroke="#c9d8e4" stroke-width="1.5"/>
+<text x="432.0" y="197.0" font-size="19" fill="#102c45" font-weight="700" text-anchor="middle">Mix + FIR</text>
+<text x="432.0" y="222.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">16 → 1.92 Msps</text>
+<path d="M273 201 H300" fill="none" stroke="#8b5105" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M299 195 l10 6 -10 6 Z" fill="#8b5105" stroke="#8b5105" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="591" y="161" width="244" height="80" rx="10" fill="#ffffff" stroke="#c9d8e4" stroke-width="1.5"/>
+<text x="713.0" y="197.0" font-size="19" fill="#102c45" font-weight="700" text-anchor="middle">PSS · SSS · MIB</text>
+<text x="713.0" y="222.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">≥ 18 inlier frames</text>
+<path d="M554 201 H581" fill="none" stroke="#8b5105" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M580 195 l10 6 -10 6 Z" fill="#8b5105" stroke="#8b5105" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="872" y="161" width="300" height="80" rx="10" fill="#fff3d9" stroke="#e5c28d" stroke-width="1.5"/>
+<text x="1022.0" y="197.0" font-size="19" fill="#8b5105" font-weight="700" text-anchor="middle">Scale to 2500 MHz</text>
+<text x="1022.0" y="222.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">tx_hz  ·  200 Hz steps</text>
+<path d="M835 201 H862" fill="none" stroke="#8b5105" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M861 195 l10 6 -10 6 Z" fill="#8b5105" stroke="#8b5105" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1022 242 v21 H42" fill="none" stroke="#8b5105" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6"/>
+<circle cx="42" cy="263" r="5" fill="#8b5105"/>
+<text x="28" y="293" font-size="19" fill="#8b5105" font-weight="700" text-anchor="start">tx_hz sets TX rotation, the 5 ms clock correction and the RX mixer baseline.</text>
+</g>
+<g id="downlink" transform="translate(0 0)">
+<rect x="28" y="329" width="41" height="34" rx="7" fill="#006baf" stroke="none" stroke-width="1.5"/>
+<text x="48" y="353" font-size="19" fill="#ffffff" font-weight="700" text-anchor="middle">02</text>
+<text x="83" y="354" font-size="23" fill="#006baf" font-weight="700" text-anchor="start">Downlink   /   Three waveform sources</text>
+<text x="1172" y="353" font-size="17" fill="#415c72" font-weight="700" text-anchor="end">CPU0 prepares   ·   CPU1 stages and plays</text>
+<g id="fixed-pages" transform="translate(0 0)">
+<rect x="28" y="384" width="210" height="80" rx="10" fill="#ffffff" stroke="#b4d5ec" stroke-width="1.5"/>
+<text x="133.0" y="420.0" font-size="19" fill="#006baf" font-weight="700" text-anchor="middle">Flash pages</text>
+<text x="133.0" y="445.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">PSS · SSS · CRS · SI</text>
+<path d="M238 424 H263" fill="none" stroke="#006baf" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M262 418 l10 6 -10 6 Z" fill="#006baf" stroke="#006baf" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="273" y="384" width="210" height="80" rx="10" fill="#ffffff" stroke="#b4d5ec" stroke-width="1.5"/>
+<text x="378.0" y="420.0" font-size="19" fill="#006baf" font-weight="700" text-anchor="middle">Rotate + cache</text>
+<text x="378.0" y="445.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">Native 16 Msps</text>
+<path d="M483 424 H508" fill="none" stroke="#006baf" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M507 418 l10 6 -10 6 Z" fill="#006baf" stroke="#006baf" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="518" y="384" width="199" height="80" rx="10" fill="#ffffff" stroke="#b4d5ec" stroke-width="1.5"/>
+<text x="617.5" y="420.0" font-size="19" fill="#006baf" font-weight="700" text-anchor="middle">Stage pages</text>
+<text x="617.5" y="445.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">80 ms cycle</text>
+<path d="M717 424 H742" fill="none" stroke="#006baf" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M741 418 l10 6 -10 6 Z" fill="#006baf" stroke="#006baf" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<g id="broadcast" transform="translate(0 0)">
+<rect x="28" y="484" width="210" height="80" rx="10" fill="#e9f4ff" stroke="#b4d5ec" stroke-width="1.5"/>
+<text x="133.0" y="520.0" font-size="19" fill="#006baf" font-weight="700" text-anchor="middle">PBCH by SFN</text>
+<text x="133.0" y="545.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">1.92 Msps · 6 RB</text>
+<path d="M238 524 H263" fill="none" stroke="#006baf" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M262 518 l10 6 -10 6 Z" fill="#006baf" stroke="#006baf" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="273" y="484" width="210" height="80" rx="10" fill="#e9f4ff" stroke="#b4d5ec" stroke-width="1.5"/>
+<text x="378.0" y="520.0" font-size="19" fill="#006baf" font-weight="700" text-anchor="middle">25/3 FIR</text>
+<text x="378.0" y="545.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">25 phases × 12 taps</text>
+<path d="M483 524 H508" fill="none" stroke="#006baf" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M507 518 l10 6 -10 6 Z" fill="#006baf" stroke="#006baf" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="518" y="484" width="199" height="80" rx="10" fill="#e9f4ff" stroke="#b4d5ec" stroke-width="1.5"/>
+<text x="617.5" y="520.0" font-size="19" fill="#006baf" font-weight="700" text-anchor="middle">NCO rotation</text>
+<text x="617.5" y="545.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">16 Msps</text>
+<path d="M717 524 H742" fill="none" stroke="#006baf" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M741 518 l10 6 -10 6 Z" fill="#006baf" stroke="#006baf" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<g id="response" transform="translate(0 0)">
+<rect x="28" y="584" width="210" height="80" rx="10" fill="#e9f4ff" stroke="#b4d5ec" stroke-width="1.5"/>
+<text x="133.0" y="620.0" font-size="19" fill="#006baf" font-weight="700" text-anchor="middle">PDSCH bits</text>
+<text x="133.0" y="645.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">3 or 5 PRBs</text>
+<path d="M238 624 H263" fill="none" stroke="#006baf" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M262 618 l10 6 -10 6 Z" fill="#006baf" stroke="#006baf" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="273" y="584" width="210" height="80" rx="10" fill="#e9f4ff" stroke="#b4d5ec" stroke-width="1.5"/>
+<text x="378.0" y="620.0" font-size="19" fill="#006baf" font-weight="700" text-anchor="middle">IFFT + CP + NCO</text>
+<text x="378.0" y="645.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">128 pt · 1.92 Msps</text>
+<path d="M483 624 H508" fill="none" stroke="#006baf" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M507 618 l10 6 -10 6 Z" fill="#006baf" stroke="#006baf" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="518" y="584" width="199" height="80" rx="10" fill="#e9f4ff" stroke="#b4d5ec" stroke-width="1.5"/>
+<text x="617.5" y="620.0" font-size="19" fill="#006baf" font-weight="700" text-anchor="middle">Linear × 25/3</text>
+<text x="617.5" y="645.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">16 Msps</text>
+<path d="M717 624 H742" fill="none" stroke="#006baf" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M741 618 l10 6 -10 6 Z" fill="#006baf" stroke="#006baf" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<g id="bank-staging" transform="translate(0 0)">
+<rect x="752" y="384" width="195" height="280" rx="10" fill="#ffffff" stroke="#98bedb" stroke-width="1.5"/>
+<text x="849" y="419" font-size="20" fill="#102c45" font-weight="700" text-anchor="middle">RF memory</text>
+<text x="849" y="446" font-size="18" fill="#415c72" font-weight="400" text-anchor="middle">I10 + Q10</text>
+<rect x="767" y="464" width="165" height="63" rx="7" fill="#e9f4ff" stroke="none" stroke-width="1.5"/>
+<rect x="777" y="477" width="32" height="37" rx="4" fill="#006baf" stroke="none" stroke-width="1.5"/>
+<text x="793" y="502" font-size="20" fill="#ffffff" font-weight="700" text-anchor="middle">A</text>
+<text x="870" y="502" font-size="15" fill="#102c45" font-weight="700" text-anchor="middle">Lead + PBCH</text>
+<rect x="767" y="541" width="165" height="63" rx="7" fill="#e9f4ff" stroke="none" stroke-width="1.5"/>
+<rect x="777" y="554" width="32" height="37" rx="4" fill="#006baf" stroke="none" stroke-width="1.5"/>
+<text x="793" y="579" font-size="20" fill="#ffffff" font-weight="700" text-anchor="middle">B</text>
+<text x="870" y="579" font-size="15" fill="#102c45" font-weight="700" text-anchor="middle">Tail + data</text>
+<text x="849" y="641" font-size="18" fill="#006baf" font-weight="700" text-anchor="middle">Timed PLAY</text>
+<path d="M948 524 H972" fill="none" stroke="#006baf" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M971 518 l10 6 -10 6 Z" fill="#006baf" stroke="#006baf" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<g id="tx-front-end" transform="translate(0 0)">
+<rect x="983" y="384" width="189" height="280" rx="10" fill="#122942" stroke="none" stroke-width="1.5"/>
+<text x="1077" y="422" font-size="20" fill="#ffffff" font-weight="700" text-anchor="middle">TX front end</text>
+<path d="M1037,455.0 1039,458.71 1041,462.05 1043,464.71 1045,466.41 1047,467.0 1049,466.41 1051,464.71 1053,462.05 1055,458.71 1057,455.0 1059,451.29 1061,447.95 1063,445.29 1065,443.59 1067,443.0 1069,443.59 1071,445.29 1073,447.95 1075,451.29 1077,455.0 1079,458.71 1081,462.05 1083,464.71 1085,466.41 1087,467.0 1089,466.41 1091,464.71 1093,462.05 1095,458.71 1097,455.0 1099,451.29 1101,447.95 1103,445.29 1105,443.59 1107,443.0 1109,443.59 1111,445.29 1113,447.95 1115,451.29 1117,455.0" fill="none" stroke="#86dafb" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1077" y="499" font-size="18" fill="#ffffff" font-weight="700" text-anchor="middle">DAC · 16 Msps</text>
+<path d="M1000 519 h155" fill="none" stroke="#6385a1" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1077" y="550" font-size="18" fill="#ffffff" font-weight="700" text-anchor="middle">TX RC filter</text>
+<text x="1077" y="579" font-size="17" fill="#a2dcff" font-weight="400" text-anchor="middle">Narrow · 60/60</text>
+<text x="1077" y="636" font-size="18" fill="#ffffff" font-weight="700" text-anchor="middle">RF · 2500 MHz</text>
+</g>
+</g>
+<g id="uplink" transform="translate(0 0)">
+<rect x="28" y="701" width="41" height="34" rx="7" fill="#007665" stroke="none" stroke-width="1.5"/>
+<text x="48" y="725" font-size="19" fill="#ffffff" font-weight="700" text-anchor="middle">03</text>
+<text x="83" y="726" font-size="23" fill="#007665" font-weight="700" text-anchor="start">Uplink   /   Capture by subframe</text>
+<text x="1172" y="725" font-size="17" fill="#415c72" font-weight="700" text-anchor="end">CPU1 selects samples   ·   CPU0 decodes</text>
+<rect x="28" y="756" width="195" height="189" rx="10" fill="#122942" stroke="none" stroke-width="1.5"/>
+<text x="125" y="799" font-size="20" fill="#ffffff" font-weight="700" text-anchor="middle">RX front end</text>
+<path d="M85,831.0 87,834.71 89,838.05 91,840.71 93,842.41 95,843.0 97,842.41 99,840.71 101,838.05 103,834.71 105,831.0 107,827.29 109,823.95 111,821.29 113,819.59 115,819.0 117,819.59 119,821.29 121,823.95 123,827.29 125,831.0 127,834.71 129,838.05 131,840.71 133,842.41 135,843.0 137,842.41 139,840.71 141,838.05 143,834.71 145,831.0 147,827.29 149,823.95 151,821.29 153,819.59 155,819.0 157,819.59 159,821.29 161,823.95 163,827.29 165,831.0" fill="none" stroke="#68e2ce" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="125" y="888" font-size="18" fill="#ffffff" font-weight="700" text-anchor="middle">ADC · 16 Msps</text>
+<text x="125" y="920" font-size="18" fill="#adf0dd" font-weight="400" text-anchor="middle">RF bank B</text>
+<path d="M224 796 H250" fill="none" stroke="#007665" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M249 790 l10 6 -10 6 Z" fill="#007665" stroke="#007665" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="260" y="756" width="201" height="80" rx="10" fill="#e0f6f0" stroke="#a0d9cd" stroke-width="1.5"/>
+<text x="360.5" y="792.0" font-size="19" fill="#007665" font-weight="700" text-anchor="middle">SF3 · PRACH</text>
+<text x="360.5" y="817.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">Sample pairs</text>
+<path d="M461 796 H487" fill="none" stroke="#007665" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M486 790 l10 6 -10 6 Z" fill="#007665" stroke="#007665" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="497" y="756" width="201" height="80" rx="10" fill="#e0f6f0" stroke="#a0d9cd" stroke-width="1.5"/>
+<text x="597.5" y="792.0" font-size="19" fill="#007665" font-weight="700" text-anchor="middle">Correlation</text>
+<text x="597.5" y="817.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">1,024 points</text>
+<path d="M698 796 H724" fill="none" stroke="#007665" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M723 790 l10 6 -10 6 Z" fill="#007665" stroke="#007665" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="734" y="756" width="201" height="80" rx="10" fill="#e0f6f0" stroke="#a0d9cd" stroke-width="1.5"/>
+<text x="834.5" y="792.0" font-size="19" fill="#007665" font-weight="700" text-anchor="middle">Preamble ID</text>
+<text x="834.5" y="817.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">Delay estimate</text>
+<path d="M935 796 H961" fill="none" stroke="#007665" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M960 790 l10 6 -10 6 Z" fill="#007665" stroke="#007665" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="971" y="756" width="201" height="80" rx="10" fill="#e0f6f0" stroke="#a0d9cd" stroke-width="1.5"/>
+<text x="1071.5" y="792.0" font-size="19" fill="#007665" font-weight="700" text-anchor="middle">RAR if eligible</text>
+<text x="1071.5" y="817.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">SF9 downlink</text>
+<path d="M224 905 H250" fill="none" stroke="#007665" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M249 899 l10 6 -10 6 Z" fill="#007665" stroke="#007665" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="260" y="865" width="201" height="80" rx="10" fill="#e0f6f0" stroke="#a0d9cd" stroke-width="1.5"/>
+<text x="360.5" y="901.0" font-size="19" fill="#007665" font-weight="700" text-anchor="middle">SF7 · PUSCH</text>
+<text x="360.5" y="926.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">Mean + decimate</text>
+<path d="M461 905 H487" fill="none" stroke="#007665" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M486 899 l10 6 -10 6 Z" fill="#007665" stroke="#007665" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="497" y="865" width="201" height="80" rx="10" fill="#e0f6f0" stroke="#a0d9cd" stroke-width="1.5"/>
+<text x="597.5" y="901.0" font-size="19" fill="#007665" font-weight="700" text-anchor="middle">RX mixer</text>
+<text x="597.5" y="926.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">1.92 Msps</text>
+<path d="M698 905 H724" fill="none" stroke="#007665" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M723 899 l10 6 -10 6 Z" fill="#007665" stroke="#007665" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="734" y="865" width="201" height="80" rx="10" fill="#e0f6f0" stroke="#a0d9cd" stroke-width="1.5"/>
+<text x="834.5" y="901.0" font-size="19" fill="#007665" font-weight="700" text-anchor="middle">FFT + DMRS</text>
+<text x="834.5" y="926.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">128 pt · 3 PRBs</text>
+<path d="M935 905 H961" fill="none" stroke="#007665" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M960 899 l10 6 -10 6 Z" fill="#007665" stroke="#007665" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="971" y="865" width="201" height="80" rx="10" fill="#e0f6f0" stroke="#a0d9cd" stroke-width="1.5"/>
+<text x="1071.5" y="901.0" font-size="19" fill="#007665" font-weight="700" text-anchor="middle">Turbo + CRC</text>
+<text x="1071.5" y="926.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">Msg3 or data</text>
+</g>
+<g id="rx-only-tracking" transform="translate(0 0)">
+<path d="M835 946 V979 H1072 V946 M950 979 V1003" fill="none" stroke="#7946ab" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6"/>
+<circle cx="835" cy="948" r="4" fill="#7946ab"/>
+<circle cx="1072" cy="948" r="4" fill="#7946ab"/>
+<path d="M944 996 l6 10 6 -10 Z" fill="#7946ab" stroke="#7946ab" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="734" y="1008" width="438" height="83" rx="10" fill="#f4edfc" stroke="#c9b1e3" stroke-width="1.5"/>
+<text x="953.0" y="1045.5" font-size="19" fill="#7946ab" font-weight="700" text-anchor="middle">Registered data only</text>
+<text x="953.0" y="1070.5" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">Coherent pilots + valid CRC</text>
+<rect x="304" y="1008" width="382" height="83" rx="10" fill="#f4edfc" stroke="#c9b1e3" stroke-width="1.5"/>
+<text x="495.0" y="1045.5" font-size="19" fill="#7946ab" font-weight="700" text-anchor="middle">RX trim   ·   ±500 Hz</text>
+<text x="495.0" y="1070.5" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">1/8 update · confirm large jumps</text>
+<path d="M733 1049 H697 M598 1008 V958" fill="none" stroke="#7946ab" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6"/>
+<path d="M697 1043 l-10 6 10 6 Z" fill="#7946ab" stroke="#7946ab" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M592 958 l6 -10 6 10 Z" fill="#7946ab" stroke="#7946ab" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="29" y="1042" font-size="22" fill="#7946ab" font-weight="700" text-anchor="start">04   RX tracking</text>
+<text x="29" y="1072" font-size="18" fill="#415c72" font-weight="400" text-anchor="start">TX correction is fixed</text>
+</g>
+</svg>

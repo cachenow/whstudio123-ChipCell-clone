@@ -2,18 +2,29 @@
 
 **English** · [简体中文](architecture.zh-CN.md) · [ChipCell home](../README.md)
 
-Flash holds the fixed cell profile, system information and coding masks. CPU1 fills and switches the two RF memory banks on schedule. CPU0 processes uplink samples and renders the parts of the response that depend on the phone and frame number. Follow a page request through the firmware below.
+[System overview and TDD frame](figures/architecture.svg) · [Full-size radio diagram](figures/radio-paths.svg)
 
-```mermaid
-flowchart TD
-  UE["Phone"] <-->|"B41 TDD"| RF["S31 RF"]
-  RF <--> PHY["LTE PHY"]
-  PHY <--> L2["MAC · RLC · PDCP"]
-  L2 <-->|"Signaling"| EPS["RRC · NAS · EPS"]
-  L2 <-->|"DRB1"| IP["lwIP"]
-  IP <-->|"Default"| HTTP["Local HTTP"]
-  IP <-->|"Optional"| NAT["Ethernet NAPT"]
-```
+When the phone requests the local page, CPU1 captures a short uplink window. CPU0 decodes the request and passes its IP packets to [lwIP](../main/gateway.c). The [HTTP server](../main/page.c) returns a fixed page. CPU0 prepares each downlink block and CPU1 places the resulting samples in RF memory before playback.
+
+[![Start-up reference calibration, three downlink sources, PRACH and PUSCH reception, and a feedback loop from valid uplink data to the RX mixer.](figures/radio-paths.svg)](figures/radio-paths.svg)
+
+## Where the sample rate changes
+
+**5 MHz** is the LTE channel width. The radio plays and captures **16 million complex samples per second**. ChipCell saves work by calculating only the changing center resource blocks at **1.92 Msps**. The fixed waveform already contains the rest of the cell signals.
+
+| Downlink source | How it reaches the radio |
+| --- | --- |
+| Sync, reference signals and system information | [`preload` and `fill`](../main/replay.c) reuse 16 Msps pages on an 80 ms cycle. A 200 Hz correction completes exactly one turn in 5 ms, so the same page at the same half-frame position can reuse its phase rotation. |
+| Broadcast channel (PBCH) | CPU0 selects the four symbols by system frame number. [`render_pbch`](../main/replay.c) converts 1.92 to 16 Msps with a 25-phase FIR, 12 taps per output. It advances three phases per output, then applies the digital carrier rotation at 16 Msps. CPU1 [adds the result](../radio/rf_copy.S) to bank A. |
+| Random access response, signaling and user data (PDSCH) | CPU0 maps three or five PRBs, performs a 128-point inverse transform, adds the cyclic prefix and [rotates the IQ at 1.92 Msps](../main/rar_tx.c). CPU1 uses [`rar_mix`](../main/replay.c) to interpolate linearly by 25/3 and add the result to the prepared waveform in bank B. |
+
+The [TX RC filter](esp32s31-rc-filter.md) acts on the combined signal. Its narrow-mode 60/60 setting controls the analog response. The two interpolation methods above operate on digital samples.
+
+## What the phone can correct
+
+- **At boot**, the [reference receiver](../main/cal.c) measures an isolated LTE carrier. After validation and a software restart, [`tx_hz`](../main/radio.c) sets the transmit rotation, corrects the 5 ms half-frame interval and supplies the initial receive correction.
+- **During a receive window**, [CPU1](../main/prach_radio.h) reuses bank B for the ADC, extracts selected samples into SRAM and restores the downlink pages. SF3 preambles use sample pairs. For SF7 PUSCH, [`msg3_collect`](../main/msg3.c) averages four samples per output while removing the cyclic prefix. CPU0 works on that snapshot while the radio reuses bank B.
+- **After registration**, CPU0 compares the two uplink pilot symbols (DMRS). The purple arrows show how a coherent, CRC-valid block adjusts the [next PUSCH receive mixer](../main/pbch_worker.h). The phone follows the downlink, so this measures relative drift. The transmitter keeps the boot correction.
 
 ## Checking calibration
 
