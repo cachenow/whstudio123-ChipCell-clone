@@ -4,6 +4,7 @@
 #include <string.h>
 #include "esp_attr.h"
 #include "esp_cpu.h"
+#include "esp_heap_caps.h"
 #include "esp_system.h"
 #include "esp_rom_sys.h"
 #include "soc/hp_system_reg.h"
@@ -36,11 +37,27 @@ static inline void IRAM_ATTR trigger_leave(unsigned mask)
     portCLEAR_INTERRUPT_MASK_FROM_ISR(mask);
 }
 
-// Only a paired SF9 -> SF0 handoff keeps the TX gate active between banks.
+// For an extended SF4/SF9 the 8 us between banks belongs exclusively
+// to the radio. Launch A here before returning to the protocol code.
+// No flash access or bookkeeping on this path. The next call drains A.
 static int gate_error, play_error;
+static unsigned sample_gap, stale_clock, late_clock;
 enum gate_mode { GATE_NORMAL, GATE_HOLD, GATE_RESUME };
+static inline bool IRAM_ATTR fire(unsigned when, unsigned mask, unsigned points, bool rf, unsigned *peak)
+{
+    while ((int32_t)(esp_cpu_get_cycle_count() - when) < 0) {}
+    unsigned lag = esp_cpu_get_cycle_count() - when;
+    if (lag <= S31_CPU_US(2) && rf) {
+        REG_WRITE(BANK, mask);
+        REG_WRITE(PLAY, points | BIT(31));
+        lag = esp_cpu_get_cycle_count() - when;
+    }
+    if (lag > *peak)
+        *peak = lag;
+    return lag <= S31_CPU_US(2);
+}
 static bool IRAM_ATTR play(uint32_t when, unsigned mask, unsigned points, bool rf, unsigned *peak,
-                           enum gate_mode gate)
+                           enum gate_mode gate, unsigned next)
 {
     // Gate the calibrated transmitter only for finite windows. The setup
     // lead comes from the older TDD probe. All targets use the original epoch.
@@ -55,29 +72,33 @@ static bool IRAM_ATTR play(uint32_t when, unsigned mask, unsigned points, bool r
         REG_WRITE(0x20100890, (REG_READ(0x20100890) & ~0xf00u) | 0xe00u);
         trigger_leave(gate_mask);
     }
-    unsigned mask_level = trigger_enter(when);
-    unsigned lag = esp_cpu_get_cycle_count() - when;
-    if (lag > S31_CPU_US(2)) {
-        trigger_leave(mask_level);
-        *peak = lag;
-        return false;
+    if (gate != GATE_RESUME) {
+        unsigned level = trigger_enter(when);
+        bool ok = fire(when, mask, points, rf, peak);
+        trigger_leave(level);
+        if (!ok)
+            return false;
     }
-    if (rf) {
-        REG_WRITE(BANK, mask);
-        REG_WRITE(PLAY, points | BIT(31)); // one shot, loop disabled
-    }
-    lag = esp_cpu_get_cycle_count() - when;
-    trigger_leave(mask_level);
-    if (lag > *peak)
-        *peak = lag;
-    if (lag > S31_CPU_US(2))
-        return false;
-    unsigned elapsed;
+    unsigned saved = 0;
+    bool paired = false;
+    // The status bit is sticky. An interrupt between mcycle and PLAY
+    // can make the old timestamp look like an early hardware completion.
+    // Bound each observation and use the post-read time for validation.
+    unsigned elapsed, before;
     for (;;) {
+        before = esp_cpu_get_cycle_count() - when;
+        if (gate == GATE_HOLD && !paired && before >= S31_CPU_NATIVE(points) - S31_CPU_US(6)) {
+            saved = portSET_INTERRUPT_MASK_FROM_ISR();
+            paired = true;
+            continue;
+        }
+        bool finished = rf ? (REG_READ(PLAY) & BIT(18)) != 0 : before >= S31_CPU_NATIVE(points);
         elapsed = esp_cpu_get_cycle_count() - when;
-        if (rf ? (REG_READ(PLAY) & BIT(18)) != 0 : elapsed >= S31_CPU_NATIVE(points))
+        if (finished)
             break;
         if (elapsed > S31_CPU_NATIVE(points) + S31_CPU_US(20)) {
+            if (paired)
+                trigger_leave(saved);
             play_error = elapsed - S31_CPU_NATIVE(points);
             return false;
         }
@@ -88,7 +109,24 @@ static bool IRAM_ATTR play(uint32_t when, unsigned mask, unsigned points, bool r
         if (gate != GATE_HOLD)
             REG_WRITE(0x20100890, (REG_READ(0x20100890) & ~0xc00u) | 0x800u);
     }
+    if (paired) {
+        bool ok = elapsed <= S31_CPU_NATIVE(points) + S31_CPU_US(20) &&
+                  fire(next, 0x00ff0000, LEAD * PAGE, rf, peak);
+        trigger_leave(saved);
+        if (!ok)
+            return false;
+    } else if (gate == GATE_HOLD) {
+        play_error = elapsed - S31_CPU_NATIVE(points);
+        return false;
+    }
+    unsigned gap = elapsed - before;
+    if (gap > sample_gap)
+        sample_gap = gap;
     int error = (int32_t)(elapsed - S31_CPU_NATIVE(points));
+    if (before < S31_CPU_NATIVE(points) - S31_CPU_US(3) && error >= -(int)S31_CPU_US(3))
+        stale_clock++;
+    if (error > 0 && (unsigned)error > late_clock)
+        late_clock = error;
     if (error < -(int)S31_CPU_US(3) || error > (int)S31_CPU_US(20)) {
         play_error = error;
         return false;
@@ -119,6 +157,8 @@ bool replay(bool rf, unsigned halves)
     if (rf)
         return false;
 #endif
+    gate_error = play_error = 0;
+    sample_gap = stale_clock = late_clock = 0;
     static bool used;
     static bool failed;
     if (failed || used || REG_READ(BANK) != 0 || !halves || halves > 720000 || !start_renderer()) {
@@ -188,15 +228,15 @@ bool replay(bool rf, unsigned halves)
         // fractions in Hz * cycles, without accumulating rounding error.
         const int step = tx_hz() * (int)(S31_CPU_US(5000) / 1000);
         int residual = 0;
-        for (unsigned h = 0; h < halves; h++, at += S31_CPU_US(5000)) {
-            if (h) {
-                residual += step;
-                int cycles = residual / (int)(RF_CENTER_HZ / 1000);
-                at -= cycles;
-                residual -= cycles * (int)(RF_CENTER_HZ / 1000);
-            }
+        unsigned next = at;
+        for (unsigned h = 0; h < halves; h++) {
+            at = next;
+            residual += step;
+            int cycles = residual / (int)(RF_CENTER_HZ / 1000);
+            next = at + S31_CPU_US(5000) - cycles;
+            residual -= cycles * (int)(RF_CENTER_HZ / 1000);
             reason = "lead_play";
-            if (!play(at, 0x00ff0000, LEAD * PAGE, rf, &peak, resume ? GATE_RESUME : GATE_NORMAL)) {
+            if (!play(at, 0x00ff0000, LEAD * PAGE, rf, &peak, resume ? GATE_RESUME : GATE_NORMAL, 0)) {
                 ok = false;
                 break;
             }
@@ -424,7 +464,7 @@ bool replay(bool rf, unsigned halves)
             }
             reason = "tail_play";
             if (!play(at + S31_CPU_US(4000), 0xff000000, tail_points, rf, &peak,
-                      resume ? GATE_HOLD : GATE_NORMAL)) {
+                      resume ? GATE_HOLD : GATE_NORMAL, next)) {
                 ok = false;
                 break;
             }
@@ -500,6 +540,9 @@ bool replay(bool rf, unsigned halves)
 #endif
     if (!ok)
         printf("PLAY_FAIL gate_late_cycles=%d length_error_cycles=%d\n", gate_error, play_error);
+    printf("PLAY_TIME poll_span_max=%u stale_before=%u end_late_max=%u internal_min=%u\n",
+           sample_gap, stale_clock, late_clock,
+           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     printf("MEM worker_stack_min=%u scheduler_stack_min=%u heap_free=%u heap_min=%u\n",
            (unsigned)uxTaskGetStackHighWaterMark(renderer), (unsigned)uxTaskGetStackHighWaterMark(NULL),
            (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size());
