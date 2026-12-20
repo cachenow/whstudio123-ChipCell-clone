@@ -155,7 +155,18 @@ bool replay(bool rf, unsigned halves)
         }
         unsigned at = esp_cpu_get_cycle_count() + S31_CPU_US(100);
         bool resume = false;
+        // A positive correction means the shared crystal is slow.
+        // Correct the 5 ms frame epoch as well as the RF carrier. Keep
+        // fractions in Hz * cycles, without accumulating rounding error.
+        const int step = tx_hz() * (int)(S31_CPU_US(5000) / 1000);
+        int residual = 0;
         for (unsigned h = 0; h < halves; h++, at += S31_CPU_US(5000)) {
+            if (h) {
+                residual += step;
+                int cycles = residual / (int)(RF_CENTER_HZ / 1000);
+                at -= cycles;
+                residual -= cycles * (int)(RF_CENTER_HZ / 1000);
+            }
             reason = "lead_play";
             if (!play(at, 0x00ff0000, LEAD * PAGE, rf, &peak, resume ? GATE_RESUME : GATE_NORMAL)) {
                 ok = false;
