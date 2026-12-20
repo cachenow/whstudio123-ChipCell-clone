@@ -17,6 +17,7 @@ static struct {
 // rather than changing the transmitter based on a UE following our clock.
 static struct {
     int32_t sum;
+    unsigned abs_error;
     unsigned count;
     unsigned attempts, power, score;
     int min_hz, max_hz;
@@ -59,6 +60,10 @@ static void trace_pusch(unsigned half, const msg3_result *r, unsigned round, uns
             if (!b->count || r->residual_hz > b->max_hz)
                 b->max_hz = r->residual_hz;
             b->sum += r->residual_hz;
+#ifdef CONFIG_CHIPCELL_IP
+            int error = r->residual_hz - ra.rx_applied;
+            b->abs_error += error < 0 ? -error : error;
+#endif
             b->count++;
         }
     }
@@ -108,8 +113,8 @@ static void trace_dump(void)
     for (unsigned i = 0; i < 60; i++) {
         __typeof__(offset_bins[0]) *b = &offset_bins[i];
         if (b->count)
-            printf("UL_OFFSET second=%u n=%u mean_hz=%d min_hz=%d max_hz=%d\n", i, b->count,
-                   (int)(b->sum / (int32_t)b->count), b->min_hz, b->max_hz);
+            printf("UL_OFFSET second=%u n=%u mean_hz=%d min_hz=%d max_hz=%d rx_mae_hz=%u\n", i, b->count,
+                   (int)(b->sum / (int32_t)b->count), b->min_hz, b->max_hz, b->abs_error / b->count);
         if (b->attempts)
             printf("UL_SIGNAL second=%u attempts=%u coherent_crc=%u power=%u score=%u\n", i,
                    b->attempts, b->count, b->power / b->attempts, b->score / b->attempts);

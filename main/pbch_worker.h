@@ -64,6 +64,10 @@ typedef struct {
     unsigned data_due, data_ready, data_played, data_deferred;
     unsigned last_ul_ok, reacquire_windows, reacquire_cycles;
     bool reacquire;
+    int rx_trim, rx_applied;
+    int rx_candidate;
+    unsigned rx_candidate_half;
+    unsigned rx_last, rx_peak;
 #endif
     unsigned dl_due, refresh, advances, direct;
     unsigned gaps, duplicates, invalid, overflow;
@@ -119,9 +123,16 @@ static void process_ul(unsigned half)
     }
     msg3_result r;
 #ifdef CONFIG_CHIPCELL_IP
-    if (cell.ctx.stage == EPS_REGISTERED || (ra.rehearse && number == 2))
-        r = data_receive(&capture.msg3, tx_hz(), rv[round], ra.history);
-    else
+    if (cell.ctx.stage == EPS_REGISTERED || (ra.rehearse && number == 2)) {
+        // CPU0, one UE. Reuse the existing pre-FFT mixer. Only the
+        // registered data channel follows the UE, never TX or PRACH.
+        if (half - ra.rx_last >= 80) {
+            ra.rx_trim = 0;
+            ra.rx_candidate_half = 0;
+        }
+        ra.rx_applied = ra.rx_trim;
+        r = data_receive(&capture.msg3, tx_hz() + ra.rx_trim, rv[round], ra.history);
+    } else
 #endif
         r = pusch_receive(&capture.msg3, tx_hz(), rv[round], ra.history);
     ra.ul_decoded++;
@@ -131,6 +142,29 @@ static void process_ul(unsigned half)
         first_ul m;
         bool more = r.crc_ok && parse_block(r.mac, 26, &m) && drb_receive(&m, r.mac, 26);
         __atomic_store_n(&ra.feedback, (half << 3) | (more ? 2u : 0u) | r.crc_ok, __ATOMIC_RELEASE);
+        if (r.crc_ok && r.pilot_score >= 500) {
+            int error = r.residual_hz;
+            // Keep the original reference for diagnostics. Bound the
+            // update against pilot outliers and 2 kHz phase wrapping.
+            r.residual_hz += ra.rx_trim;
+            int target = r.residual_hz;
+            bool jump = error < -250 || error > 250;
+            bool confirmed = ra.rx_candidate_half && half - ra.rx_candidate_half <= 16 &&
+                             abs(target - ra.rx_candidate) <= 60;
+            ra.rx_candidate_half = 0;
+            if (jump && abs(error) < 800 && abs(target) <= 600 && !confirmed) {
+                ra.rx_candidate = target;
+                ra.rx_candidate_half = half;
+            } else if (!jump || (confirmed && abs(error) < 800 && abs(target) <= 600)) {
+                int next = jump ? (target + ra.rx_candidate) / 2 :
+                    ra.rx_trim + (error + (error < 0 ? -4 : 4)) / 8;
+                ra.rx_trim = next < -500 ? -500 : next > 500 ? 500 : next;
+                ra.rx_last = half;
+                unsigned mag = ra.rx_trim < 0 ? -ra.rx_trim : ra.rx_trim;
+                if (mag > ra.rx_peak)
+                    ra.rx_peak = mag;
+            }
+        }
         unsigned cycles = esp_cpu_get_cycle_count() - start;
         if (cycles > ra.ul_max)
             ra.ul_max = cycles;
@@ -233,6 +267,10 @@ static void process_msg3(unsigned half)
         ra.last_request_half = half;
     }
     if (r.request || synthetic) {
+#ifdef CONFIG_CHIPCELL_IP
+        ra.rx_trim = 0;
+        ra.rx_candidate_half = 0;
+#endif
         reset_link();
         uint8_t id[6] = {0x50, half >> 8, half, ~half, half >> 1, 0x08};
         if (r.request)
