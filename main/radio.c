@@ -272,18 +272,22 @@ bool replay(bool rf, unsigned halves)
             // feedback_after_sf9. An empty receive window must not do so.
 #ifdef CONFIG_CHIPCELL_IP
             // Preserve one odd frame for PRACH every 80 ms (phase 10).
-            // SF4 and SF7 share the capture union. Only render when the
-            // preceding SF7 is free, including non-adaptive HARQ retries.
+            // Reserve the following SF4 here. An occupied SF7 will hand
+            // the same storage to the renderer after publishing feedback.
             if (ra.refresh && !ra.reacquire && h % HALF_COUNT != 10)
                 listen = false;
             if (ra.refresh && !ra.reacquire && h % 4 == 1 && h % HALF_COUNT != 9 && h + 1 < halves &&
-                ra.refresh != h + 1 && kind == SF7_NONE && !ra.msg3_due &&
+                ra.refresh != h + 1 && (kind == SF7_NONE || kind == SF7_UL) && !ra.msg3_due &&
                 !__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE) && drb_pending()) {
-                __atomic_store_n(&ra.busy, 1, __ATOMIC_RELEASE);
-                if (xTaskNotify(renderer, DRB_JOB | (h + 1), eSetValueWithoutOverwrite) == pdPASS)
+                if (kind == SF7_UL) {
                     ra.data_due = h + 1;
-                else
-                    __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
+                } else {
+                    __atomic_store_n(&ra.busy, 1, __ATOMIC_RELEASE);
+                    if (xTaskNotify(renderer, DRB_JOB | (h + 1), eSetValueWithoutOverwrite) == pdPASS)
+                        ra.data_due = h + 1;
+                    else
+                        __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
+                }
             }
             bool data = ra.data_due && ra.data_due == h;
             if (data) {

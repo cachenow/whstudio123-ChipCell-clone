@@ -294,6 +294,9 @@ static bool listen_sf7(playback *p, const chipcell_rf_profile_t *profile, unsign
     trace_adc(b);
     ra.job_round = kind == SF7_MSG3 ? ra.msg3_round : ra.round;
     ra.job_number = ra.session_blocks;
+#ifdef CONFIG_CHIPCELL_IP
+    ra.job_data = ra.data_due;
+#endif
     msg3_collect(&capture.msg3, b, ra.lag16);
     // CPU0 only reads capture.msg3. CPU1 may restore bank B concurrently.
     ra.feedback_submit = esp_cpu_get_cycle_count();
@@ -340,7 +343,6 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
         ra.grant_ready = h + 1;
         ra.round = 0;
         ra.chained++;
-        decision &= ~2u;
         unsigned cycles = esp_cpu_get_cycle_count() - start;
         if (cycles > ra.chain_max)
             ra.chain_max = cycles;
@@ -503,6 +505,7 @@ static bool ra_finish(bool rf)
 #ifdef CONFIG_CHIPCELL_IP
     printf("REACQUIRE cycles=%u windows=%u last_ul_ok=%u\n", ra.reacquire_cycles,
            ra.reacquire_windows, ra.last_ul_ok);
+    printf("DATA_DL after_ul=%u render_max_cycles=%u\n", ra.with_ul, ra.render_data_max);
     printf("DATA_UL first_crc=%u first_seen=%u\n", ra.first_crc, ra.first_seen);
     printf("UL_CHAIN grants=%u commit_max_cycles=%u\n", ra.chained, ra.chain_max);
     printf("RX_TRACK peak_hz=%u final_hz=%d\n", ra.rx_peak, ra.rx_trim);

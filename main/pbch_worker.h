@@ -63,7 +63,7 @@ typedef struct {
 #ifdef CONFIG_CHIPCELL_IP
     unsigned run_end, chain_at, chained, chain_max;
     unsigned first_crc, first_seen, with_ul, render_data_max;
-    unsigned data_due, data_ready, data_played, data_deferred;
+    unsigned job_data, data_due, data_ready, data_played, data_deferred;
     unsigned last_ul_ok, reacquire_windows, reacquire_cycles;
     bool reacquire;
     int rx_trim, rx_applied;
@@ -114,6 +114,18 @@ _Static_assert(sizeof capture == sizeof(prach_window), "extra RX buffer");
 // Only CPU0 touches the soft history. A new SR starts a fresh RLC window.
 // The release store publishes both the decision and the exact capture epoch.
 static const uint8_t rv[] = {0, 2, 3, 1};
+#ifdef CONFIG_CHIPCELL_IP
+static void render_data(unsigned due)
+{
+    unsigned start = esp_cpu_get_cycle_count();
+    uint8_t mac[DRB_TB];
+    if (drb_fragment(mac) && drb_render(&capture.rar, mac))
+        ra.data_ready = due;
+    unsigned elapsed = esp_cpu_get_cycle_count() - start;
+    if (elapsed > ra.render_data_max)
+        ra.render_data_max = elapsed;
+}
+#endif
 static void process_ul(unsigned half)
 {
     unsigned start = esp_cpu_get_cycle_count();
@@ -176,6 +188,13 @@ static void process_ul(unsigned half)
             ra.ul_max = cycles;
         trace_pusch(half, &r, round, more);
         drb_deliver();
+        // CPU1 has the PHICH decision and no longer needs this capture.
+        // The trace has consumed both pilot symbols. Reuse the same RAM
+        // for the next SF4 rather than skipping it on a busy uplink.
+        if (ra.job_data == half + 1) {
+            render_data(half + 1);
+            ra.with_ul++;
+        }
         __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
         return;
     }
@@ -353,9 +372,7 @@ static void render_task(void *unused)
 #ifdef CONFIG_CHIPCELL_RAR
 #ifdef CONFIG_CHIPCELL_IP
         if (request & DRB_JOB) {
-            uint8_t mac[DRB_TB];
-            if (drb_fragment(mac) && drb_render(&capture.rar, mac))
-                ra.data_ready = request & ~DRB_JOB;
+            render_data(request & ~DRB_JOB);
             __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
             continue;
         }

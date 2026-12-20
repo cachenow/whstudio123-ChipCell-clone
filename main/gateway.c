@@ -18,13 +18,14 @@ typedef struct {
 } packet;
 typedef struct {
     packet *slot;
-    unsigned read, write;
+    unsigned read, write, mask;
 } queue;
 // Only touch the low-rate packet storage once per IP datagram. Keep
 // indices polled by the PHY in HP SRAM. Slots are written before publication.
 static packet storage[2][2] __attribute__((section(".rtc.bss"), aligned(16)));
 enum { ECHO, STREAM, DATAGRAM, LANES };
-static queue tx = {.slot = storage[0]}, rx[LANES] = {{.slot = storage[1]}};
+static queue tx = {.slot = storage[0], .mask = 1};
+static queue rx[LANES] = {{.slot = storage[1], .mask = 1}};
 static unsigned cursor, rejected[LANES], accepted[LANES];
 static unsigned lane(unsigned proto)
 {
@@ -41,9 +42,9 @@ static unsigned drops, injected, returned, sessions, offline;
 
 static packet *reserve(queue *q, unsigned generation)
 {
-    if (!(generation & 1) || LOAD(q->write) - LOAD(q->read) >= 2)
+    if (!(generation & 1) || LOAD(q->write) - LOAD(q->read) > q->mask)
         return NULL;
-    packet *p = &q->slot[LOAD(q->write) % 2];
+    packet *p = &q->slot[LOAD(q->write) & q->mask];
     p->generation = generation;
     return p;
 }
@@ -52,7 +53,7 @@ static packet *front(queue *q, unsigned generation)
     while (LOAD(q->read) != LOAD(q->write)) {
         if (generation && generation != LOAD(epoch))
             return NULL;
-        packet *p = &q->slot[LOAD(q->read) % 2];
+        packet *p = &q->slot[LOAD(q->read) & q->mask];
         if (p->generation == generation && (generation & 1))
             return p;
         STORE(q->read, LOAD(q->read) + 1);
@@ -246,10 +247,12 @@ static void start(void *unused)
         // One allocation, owned for the firmware lifetime. With no external
         // memory, keep the original two-slot FIFO for all protocols.
         if (!rx[STREAM].slot) {
-            packet *extra = heap_caps_malloc(4 * sizeof(packet), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            packet *extra = heap_caps_malloc(12 * sizeof(packet), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
             if (extra) {
-                rx[STREAM].slot = extra;
-                rx[DATAGRAM].slot = extra + 2;
+                // Absorb a short SYN/ACK, payload, FIN burst without
+                // extending a saturated FIFO indefinitely.
+                rx[STREAM] = (queue){.slot = extra, .mask = 7};
+                rx[DATAGRAM] = (queue){.slot = extra + 8, .mask = 3};
             }
         }
 #endif
