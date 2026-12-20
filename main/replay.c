@@ -232,7 +232,15 @@ void HOT render_pbch(unsigned sfn)
 void HOT overlay(playback *p)
 {
     const int16_t *v = pbch;
-    for (int j = FIRST; j < END; j++) {
+    unsigned j = FIRST;
+#ifdef CONFIG_IDF_TARGET_ESP32S31
+    enum { GROUPS = (END - FIRST) / 4 };
+    _Static_assert(!(FIRST % 4) && GROUPS > 0, "PIE overlay alignment");
+    s31_overlay_pie(p->a + FIRST, v, GROUPS);
+    j += 4 * GROUPS;
+    v += 8 * GROUPS;
+#endif
+    for (; j < END; j++) {
         uint32_t base = p->a[j];
         int i = (*v++) + (int)((base ^ 512) & 1023) - 512;
         int q = (*v++) + (int)(((base >> 10) ^ 512) & 1023) - 512;
@@ -294,12 +302,16 @@ bool verify(const playback *p, unsigned half)
         unsigned id = schedule[half % HALF_COUNT * HALF + pos];
         for (unsigned i = 0; i < PAGE; i++) {
             unsigned n = pos * PAGE + i;
-            if (!(half & 1) && n >= FIRST && n < END)
-                continue;
             uint32_t want =
                 id <= RESIDENT ? pages[id * PAGE + i] : expand(cold + 2 * ((id - RESIDENT - 1) * PAGE + i));
             if (increment)
                 want = rotate(want, n * increment);
+            // Independent scalar check of every PIE lane and the three
+            // scalar tail samples in the dry rehearsal, before RF enable.
+            if (!(half & 1) && n >= FIRST && n < END) {
+                const int16_t *v = pbch + 2 * (n - FIRST);
+                want = pack((int)(want & 1023) + v[0], (int)(want >> 10) + v[1]);
+            }
             if (in[i] != want)
                 return false;
         }
