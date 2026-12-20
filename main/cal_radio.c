@@ -150,6 +150,7 @@ static bool survey(int khz, boot_record *out, int64_t deadline)
     if (end > deadline)
         end = deadline;
     int blind = 0;
+    bool alternate_gain = false;
     int first_ms = -1;
     for (int j = 0; j < MAX_TRIES && esp_timer_get_time() < end; j++) {
         vTaskDelay(1);
@@ -161,6 +162,14 @@ static bool survey(int khz, boot_record *out, int64_t deadline)
         if (!tracked && !probes) {
             if (blind >= 32 && !hints && !decoded)
                 break;
+            // A complete unsuccessful sweep can be a gain problem.
+            // Retry the same timing grid once with greater RX gain.
+            // Never change gain while following a CRC-verified cell.
+            if (blind == 16 && !decoded && !alternate_gain) {
+                force_rx_gain(1, 78, 0);
+                alternate_gain = true;
+                vTaskDelay(pdMS_TO_TICKS(2));
+            }
             scan += S31_CPU_US(625);
             blind++;
         }
@@ -259,6 +268,7 @@ static bool survey(int khz, boot_record *out, int64_t deadline)
         stable = true;
         break;
     }
+    printf("CAL_GAIN final=%d blind=%d\n", alternate_gain ? 78 : 71, blind);
     printf("CAL_WINDOW n=%d used=%d mad=%.1f drift=%.1f span=%.1f first_ms=%d\n",
            window.count, result.used, result.mad, result.drift, result.span, first_ms);
     printf("CAL_IPC busy=%u recovered=%u\n", ipc_busy, ipc_recovered);
