@@ -161,6 +161,8 @@ Seven of eight transfers passed the digest check. Median successful time was 1.9
 
 A third run changed the PC sender to write up to 468 bytes every 130 ms. Three transfers passed in 3.994, 6.638 and 11.079 seconds. One TCP connection timed out. For the completed transfers, timestamps on the two hosts suggest about 1.2, 1.2 and 1.8 seconds from the GET at the PC to verification on the phone. This run also required one bearer restoration. The pacing was confined to the test server.
 
+Both restorations followed five consecutive one-second intervals without a coherent, CRC-valid uplink block. Run 2 recorded 118 captures in seconds 25–29 and run 3 recorded 130 in seconds 27–31. Both gaps included fresh random access preambles. Run 3 also yielded an RRC reestablishment request. Capture counts include probes, so empty windows cannot be counted as lost UE packets. Restoration starts a new gateway session that can interrupt TCP. These observations do not establish the initial cause of link loss.
+
 A host srsRAN UE independently decoded 256 random 776-bit downlink blocks at each of 0, +7, −20 and +20 kHz. All CRCs and payloads matched.
 
 **Earlier experiments**
