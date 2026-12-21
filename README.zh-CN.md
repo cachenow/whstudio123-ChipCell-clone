@@ -41,7 +41,7 @@
 用 **ESP32-S31-Function-CoreBoard-1（N16R16）**、一部支持 B41 的手机和一张[可编程测试 USIM](docs/usim.zh-CN.md)。在屏蔽环境内提供隔离的 2330.0 或 2624.6 MHz LTE 参考信号。
 
 1. [烧写完整固件](docs/getting-started.zh-CN.md)，用同一份测试卡资料[配置板端用户](docs/subscriber.zh-CN.md)。板端只需配置一次。
-2. 每次正常上电，S31 自动搜索参考小区、校频、软重启一次，然后在 2500 MHz 广播 60 秒。无需串口命令。
+2. 每次正常上电，S31 自动搜索参考小区、校频、软重启一次，然后在 2500 MHz 广播 **5 分钟**。计时从开播开始，到时自动停发。无需串口命令。
 3. 手机选测试卡上网，关闭 Wi-Fi。看到 `event=bearer_ready` 后打开 **`http://172.16.0.1/`**。先使用自动 APN，手机缺少可用配置时再手填 `babylte`（IPv4）。
 
 想自己编译？加载[指定 ESP-IDF](https://github.com/espressif/esp-idf/tree/624ded6069c4399e190d62b39ea67d2789ea496f) 后在干净的工程根目录执行下面两条命令，默认包含手机接入、鉴权和本地网页。无需虚拟机或 Docker。
@@ -64,7 +64,9 @@ USB Serial/JTAG，115200。下表只列关键字。广播期间，首次到达�
 | `EPS vectors=8` | 鉴权数据已就绪。若为 `0`，仍能广播，手机无法注册 |
 | `phase=broadcast` → `event=on_air` | 开始发射初始化，随后板端完成首个广播半帧 |
 | `event=connection_request` → `event=authenticated` → `event=registered` | 收到手机接入请求，鉴权通过，完成注册 |
-| `event=bearer_ready` → `event=http_get` | 板端数据接口已就绪，随后收到了网页请求。页面是否显示请看手机 |
+| `event=bearer_ready` | 板端数据接口就绪。现在打开 `http://172.16.0.1/` |
+| `event=http_syn` → `event=http_connected` → `event=http_get` | 依次表示收到 80 端口建连请求、TCP 建连完成、收到完整的首页 GET。请在手机上确认页面显示 |
+| `event=port_443` | 手机尝试访问板端 443 端口。当前仅支持 HTTP，请检查网址前缀 |
 | `state=tx_complete rf=off` | 定时广播结束，射频已关闭 |
 
 看到 `state=no_reference` 表示本次未取得合格参考，默认停止发射流程。其他情况见[故障排查](docs/getting-started.zh-CN.md)。
@@ -76,7 +78,7 @@ USB Serial/JTAG，115200。下表只列关键字。广播期间，首次到达�
 | 实验 | 指标 | 实测结果 |
 | --- | --- | --- |
 | 浏览器 · 60 秒 | vivo 自带浏览器 | 截图这轮正常显示网页，前一轮注册成功后加载超时。 |
-| 默认固件 · 60 秒 | 本地 HTTP | **14/14** 份响应逐字节一致，包括 8 次普通 GET、4 次分段 GET、HEAD 和 404。 |
+| 早期固件 · 60 秒 | 本地 HTTP | **14/14** 份响应逐字节一致，包括 8 次普通 GET、4 次分段 GET、HEAD 和 404。 |
 | 同一轮 | 普通 GET 耗时 | 中位数 **381 ms**，范围 334～647 ms，含 TCP 建连和 ADB 开销。 |
 | 同一轮 | 板端时序 | 播完 **12,000/12,000** 个半帧，PRACH 漏采 0 次，承载恢复 1 次。 |
 | 本地网页 · 10 分钟 | 手机实际收到 | **59/60** 次校验通过，1 次连接超时。成功耗时中位数 **357 ms**，P95 **475 ms**。 |

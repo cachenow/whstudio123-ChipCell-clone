@@ -41,7 +41,7 @@ That saves CPU time at the cost of throughput. A download can use only five of t
 Use an **ESP32-S31-Function-CoreBoard-1 (N16R16)**, a Band 41 phone and a [programmable test USIM](docs/usim.md). Supply an isolated LTE reference at 2330.0 or 2624.6 MHz inside the shielded setup.
 
 1. [Flash the firmware](docs/getting-started.md) and [provision the board once](docs/subscriber.md) with the test USIM’s credentials.
-2. On each normal power-up the S31 searches for a reference cell, calibrates, restarts once and broadcasts at 2500 MHz for 60 seconds. No serial commands are required.
+2. On each normal power-up the S31 searches for a reference cell, calibrates, restarts once and broadcasts at 2500 MHz for **5 minutes**. The timer starts at broadcast and stops RF automatically. No serial commands are required.
 3. Select the test SIM for mobile data and turn off Wi-Fi. Open **`http://172.16.0.1/`** when you see `event=bearer_ready`. Use automatic APN settings first. If the phone lacks a working profile, enter `babylte` (IPv4).
 
 Building from source? Activate the [pinned ESP-IDF](https://github.com/espressif/esp-idf/tree/624ded6069c4399e190d62b39ea67d2789ea496f) and run these commands in a clean project root. The defaults include phone access, authentication and the local page. No VM or Docker needed.
@@ -64,7 +64,9 @@ USB Serial/JTAG, 115200 baud. Look for these keywords. During the broadcast each
 | `EPS vectors=8` | Authentication data ready. With `0`, the cell can broadcast but the phone cannot register |
 | `phase=broadcast` → `event=on_air` | TX initialization started, then the board completed the first broadcast half-frame |
 | `event=connection_request` → `event=authenticated` → `event=registered` | Phone requested access, passed authentication and completed registration |
-| `event=bearer_ready` → `event=http_get` | Board data interface ready, then a page request arrived. Confirm delivery on the phone |
+| `event=bearer_ready` | The board data interface is ready. Open `http://172.16.0.1/` now |
+| `event=http_syn` → `event=http_connected` → `event=http_get` | The board received a connection request on port 80, completed the TCP handshake and received a complete GET for the home page. Confirm delivery on the phone |
+| `event=port_443` | The phone tried port 443 on the board. Check the URL scheme. Only HTTP is available |
 | `state=tx_complete rf=off` | Timed broadcast ended and RF is off |
 
 With `state=no_reference` the board could not lock to a suitable reference and stops by default. See [troubleshooting](docs/getting-started.md) for other outcomes.
@@ -76,7 +78,7 @@ One vivo S17t in a shielded setup, **ESP32-S31 at 320 MHz · Band 41 · 2500 MHz
 | Test | Measurement | Result |
 | --- | --- | --- |
 | Browser · 60 s | Built-in vivo browser | The page rendered in one run. A preceding run timed out after registration. |
-| Default firmware · 60 s | Local HTTP | **14/14** exact replies, including eight ordinary GETs, four split GETs, HEAD and 404. |
+| Earlier firmware · 60 s | Local HTTP | **14/14** exact replies, including eight ordinary GETs, four split GETs, HEAD and 404. |
 | Same run | Ordinary GET latency | **381 ms** median, 334–647 ms including TCP setup and ADB. |
 | Same run | Board timing | **12,000/12,000** half-frames played, no PRACH skips, one bearer restoration. |
 | Local page · 10 min | Phone delivery | **59/60** verified, one connection timeout. Successful requests took **357 ms** median and **475 ms** P95. |

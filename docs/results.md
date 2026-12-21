@@ -8,9 +8,9 @@ A complete response on the handset demonstrates end-to-end delivery. A playback 
 
 The tests below used an ESP32-S31 N16R16 at 320 MHz and one vivo S17t with a test USIM. The setup was shielded. Wi-Fi and Ethernet were off. The cell was B41 at 2500 MHz, 5 MHz TDD, PCI 42. All times start at `event=on_air` unless stated otherwise.
 
-### Default image · 60 seconds
+### Earlier default image · 60 seconds (`45eb646`)
 
-We built the default firmware from a clean source archive with ESP-IDF, then wrote and verified the application partition on the provisioned board. We kept the existing bootloader, partition table and subscriber data. The board measured PCI 186 at 2330 MHz, applied +10,800 Hz and reported the bearer ready 3.2 s after broadcast started. The phone first reported connected at 4.093 s.
+We built the then-default firmware from a clean source archive with ESP-IDF, then wrote and verified the application partition on the provisioned board. We kept the existing bootloader, partition table and subscriber data. The board measured PCI 186 at 2330 MHz, applied +10,800 Hz and reported the bearer ready 3.2 s after broadcast started. The phone first reported connected at 4.093 s.
 
 We checked **14/14** replies byte for byte. Eight ordinary GETs took 334–647 ms (median 381 ms). Four split GETs with a one-second pause and a 600-character field value, one HEAD and one 404 also passed. Playback completed 12,000/12,000 half-frames, with one bearer restoration, no PRACH skips, no HTTP header timeouts and no gateway drops. The board reported `tx_complete rf=off`.
 

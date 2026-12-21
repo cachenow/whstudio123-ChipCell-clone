@@ -16,6 +16,8 @@ We ran the phone tests in a controlled, shielded enclosure. Follow local radio r
 2. Insert the test USIM into a Band 41 phone. Select it for mobile data, enable cellular data and turn off Wi-Fi. Start with the phone’s automatic APN settings.
 3. **Manual APN entry depends on the phone.** The [firmware](../main/eps.c) supplies `babylte` and IPv4 address `172.16.0.2` when it activates the default data bearer. It does not require a matching APN in the initial request. If the phone has no usable data profile or registers without a data connection, use the settings below for the test SIM only.
 
+On iPhone, select the test SIM for cellular data. If the test profile permits editing, open **Settings → Cellular → Cellular Data Network**. Enter `babylte` under Cellular Data and leave username and password blank. Availability depends on carrier settings. See [Apple’s APN guide](https://support.apple.com/en-us/102483).
+
 On Android, open **Settings → Mobile network → Test SIM → Access point names → Add**. Labels vary by device. Save and select the new profile. Leave all other fields at their defaults.
 
 | Field | Value |
@@ -50,7 +52,7 @@ python -m esptool --chip esp32s31 --port /dev/ttyACM0 --no-stub write-flash @fla
 python -m serial.tools.miniterm /dev/ttyACM0 115200
 ```
 
-The [serial progress table](../README.md) follows one boot. Warmup lasts 10.24 seconds. The reference search shares eight seconds across both channels. A good result triggers one software restart, then the S31 applies the correction and broadcasts for 60 seconds. Missing or unstable reference signals leave RF off by default. The first broadcast half-frame produces `event=on_air`. The console reports each subsequent milestone once, then summarizes the run after RF stops. A quiet console between events is normal.
+The [serial progress table](../README.md) follows one boot. Warmup lasts 10.24 seconds. The reference search shares eight seconds across both channels. A good result triggers one software restart, then the S31 applies the correction and broadcasts for 5 minutes. The timer starts at broadcast and stops RF even if the phone has yet to register. Missing or unstable reference signals leave RF off by default. The first broadcast half-frame produces `event=on_air`. The console reports each subsequent milestone once, then summarizes the run after RF stops. A quiet console between events is normal.
 
 ### Open the page
 
@@ -76,7 +78,9 @@ Look at the last stage in the [serial guide](../README.md). A `scan_failed` line
 | `EPS vectors=0` | Test profile, NVS and next sequence number. Never restore an obsolete counter |
 | `registered=0` | Follow `PRACH`, `RAR`, `MSG3` and `EPS_REPORT` in order |
 | `PRACH_TIMING` | `waits` counts waits and `max_cycles` gives the longest one. For skipped captures, `busy` means the buffer was still owned at the cutoff and `late` means setup time ran out with the buffer free. |
-| Registered but the page fails | Check mobile data, APN, HTTP scheme and Ethernet setting. Inspect `HTTP get`, `GATEWAY` and `restored` |
+| `bearer_ready` but no `http_syn` | Verify local page mode, select the test SIM for data and turn off Wi-Fi. If `port_443` appears, enter the full `http://172.16.0.1/` URL. Check the APN |
+| `http_syn` without `http_connected` | The connection attempt reached port 80 but the handshake has yet to complete. Check the radio link and bearer restorations |
+| `http_connected` without `http_get` | Check the root path and the HTTP error and timeout counters. Each event is printed only on its first occurrence |
 | `tx_complete rf=off` | The timed run ended. Playback alone cannot prove delivery |
 
 ## Build directly on Linux

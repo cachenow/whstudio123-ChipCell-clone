@@ -18,7 +18,7 @@
 | APN 或 IP | [main/eps.c](../main/eps.c) 中的 `send_nas`、[网关](../main/gateway.c)、[承载](../main/bearer.c)、[IP 过滤](../main/ip_filter.h) | APN `babylte` 和手机地址 `172.16.0.2` 编在默认承载消息中。长度变化会影响二进制编码，地址和过滤规则也要配套。 |
 | 频段、PLMN、PCI、带宽或上下行时隙配比 | [波形表](../main/waveform/)与[固件架构](architecture.zh-CN.md) | 当前表和接入时序对应一个固定小区。要换配置，需重新生成并验证相关波形、信令及时序。离线生成器另行维护。 |
 
-默认广播 60 秒。在 ChipCell 菜单可将 `CONFIG_CHIPCELL_LAB_SECONDS` 设为 60～3600 秒。长测有[已知稳定性问题](results.zh-CN.md)。保持 `CONFIG_ETH_DMA_USE_PSRAM` 关闭。将以太网 DMA 放进 PSRAM 曾在射频运行时触发 `Cache_WriteBack_Addr` 非对齐访问。
+默认广播 **5 分钟（300 秒）**。已有工程若保留旧的 `sdkconfig`，请在菜单中将时长改为 300 秒后重新编译。在 ChipCell 菜单可将 `CONFIG_CHIPCELL_LAB_SECONDS` 设为 60～3600 秒。长测有[已知稳定性问题](results.zh-CN.md)。保持 `CONFIG_ETH_DMA_USE_PSRAM` 关闭。将以太网 DMA 放进 PSRAM 曾在射频运行时触发 `Cache_WriteBack_Addr` 非对齐访问。
 
 ## 示例 · 在 B41 内把中心频率提高 1 MHz
 
