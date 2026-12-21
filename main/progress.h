@@ -6,7 +6,8 @@
 // single writer. No serial I/O, locks or task notifications in the PHY.
 enum milestone {
     CELL_AIR, CELL_REQUEST, CELL_AUTH_OK, CELL_ATTACHED,
-    CELL_DATA_READY, CELL_HTTP_GET, CELL_MILESTONES
+    CELL_DATA_READY, CELL_HTTP_SYN, CELL_HTTPS_ATTEMPT, CELL_HTTP_CONNECTED,
+    CELL_HTTP_GET, CELL_MILESTONES
 };
 extern uint32_t milestones[CELL_MILESTONES];
 static inline void reached(enum milestone step)

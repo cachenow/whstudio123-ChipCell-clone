@@ -131,6 +131,9 @@ static void monitor_progress(void)
 #else
         [CELL_DATA_READY] = "ChipCell event=bearer_ready ue=172.16.0.2 url=http://172.16.0.1/",
 #endif
+        [CELL_HTTP_SYN] = "ChipCell event=http_syn",
+        [CELL_HTTPS_ATTEMPT] = "ChipCell event=port_443 unsupported",
+        [CELL_HTTP_CONNECTED] = "ChipCell event=http_connected",
         [CELL_HTTP_GET] = "ChipCell event=http_get",
     };
     bool seen[CELL_MILESTONES] = {0};

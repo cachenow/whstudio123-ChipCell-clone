@@ -242,6 +242,15 @@ static void pump(void *unused)
 #else
             // Never route the phone's background traffic in local mode.
             if (local) {
+                // bearer.c accepts only IPv4 with a 20-byte header. Report
+                // local web attempts before lwIP, never inspect the payload.
+                const uint8_t *ip = s->bytes;
+                unsigned port = s->size >= 24 ? (ip[22] << 8) | ip[23] : 0;
+                bool syn = s->size >= 40 && ip[9] == 6 && (ip[33] & 0x12) == 0x02;
+                if (syn && port == 80)
+                    reached(CELL_HTTP_SYN);
+                if (port == 443 && (syn || (s->size >= 28 && ip[9] == 17)))
+                    reached(CELL_HTTPS_ATTEMPT);
 #endif
                 struct pbuf *b = pbuf_alloc(PBUF_LINK, s->size, PBUF_RAM);
                 if (b && pbuf_take(b, s->bytes, s->size) == ERR_OK && ip4_input(b, &lte) == ERR_OK)

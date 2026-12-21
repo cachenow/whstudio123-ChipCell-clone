@@ -111,6 +111,7 @@ static err_t accept_client(void *arg, struct tcp_pcb *pcb, err_t err)
 {
     if (!pcb)
         return ERR_MEM;
+    reached(CELL_HTTP_CONNECTED);
     for (unsigned i = 0; i < sizeof clients / sizeof *clients; i++) {
         client *c = &clients[i];
         if (c->pcb)
