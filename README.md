@@ -6,6 +6,14 @@
 
 **We fit it on a single ESP32-S31.** The same chip transmits the LTE signal, authenticates the test SIM and serves the page.
 
+> [!WARNING]
+> **RF transmission · Authorized, shielded labs only**
+> Flashing, power-up or reset can start transmission even without a test subscriber. **Close the RF enclosure and isolate the reference feed before connecting USB. Power off before opening it.**
+>
+> We tested in a controlled, RF-shielded environment. Follow local spectrum regulations, obtain any required authorization and prevent interference with other users.
+
+[Quick start](docs/getting-started.md) · [Test SIM](docs/usim.md) · [Settings](docs/settings.md) · [Architecture](docs/architecture.md) · [Results](docs/results.md) · [RC filter](docs/esp32s31-rc-filter.md) · [Roadmap](ROADMAP.md)
+
 <p align="center"><a href="docs/figures/chipcell-vivo-s17t.jpg"><img src="docs/figures/chipcell-vivo-s17t.jpg" width="640" alt="ESP32-S31 development board beside a vivo S17t showing 4G and the browser greeting “Welcome to ChipCell.”"></a></p>
 
 **vivo S17t · LTE Band 41 · 2500 MHz · 5 MHz TDD**<br>
@@ -17,10 +25,6 @@ With Wi-Fi off and the Ethernet cable unplugged, the phone’s built-in browser 
 2. **Reverse engineering the ESP32-S31 TX RC filter.** We identified the register pair and mode bit that govern transmit bandwidth, then measured 17 settings in each of two modes. [Register map, analyzer traces and data](docs/esp32s31-rc-filter.md)
 
 One phone can load a local page. A “no internet” warning is expected. In a shielded [ten-minute run](docs/results.md), the phone received **59 of 60 pages**. One connection timed out.
-
-[Get started](docs/getting-started.md) · [Set up a test SIM](docs/usim.md) · [Change settings](docs/settings.md) · [Results](docs/results.md) · [Roadmap](ROADMAP.md)
-
-**Responsible radio use.** We tested the phone in a controlled, RF-shielded environment. Follow local spectrum regulations, obtain any required authorization and prevent interference with other users. **Flashing, powering up or resetting can start transmission even without a subscriber.** Use only in an authorized, RF-isolated lab. Disconnect power before opening the enclosure.
 
 [![One ESP32-S31 serves a phone over LTE. CPU1 handles radio timing, CPU0 processes the baseband and lwIP serves the page. The strip shows the ten TDD subframes.](docs/figures/architecture.svg)](docs/figures/architecture.svg)
 

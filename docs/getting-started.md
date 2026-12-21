@@ -4,7 +4,8 @@
 
 **One firmware for the ESP32-S31 N16R16.** Use the prebuilt ZIP below or build the same firmware with ESP-IDF at the end of this guide. Either way, the phone demo needs a dedicated board, a B41 phone, a matching test subscriber and an isolated normal-CP LTE TDD reference at 2330.0 or 2624.6 MHz with a decodable MIB. No Ethernet cable is required.
 
-**Before connecting USB**, enclose the phone and board and isolate the reference feed from the transmit path. Flashing, powering up or resetting can automatically trigger a calibration tone and LTE transmission, even with blank subscriber storage. The board cannot detect shielding. Disconnect power before opening the enclosure.
+> [!WARNING]
+> **Before connecting USB**, enclose the phone and board and isolate the reference feed from the transmit path. Flashing, powering up or resetting can automatically trigger a calibration tone and LTE transmission, even with blank subscriber storage. The board cannot detect shielding. Disconnect power before opening the enclosure.
 
 ## Phone demo in an isolated enclosure
 

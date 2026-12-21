@@ -6,6 +6,14 @@
 
 **我们把它装进了一颗 ESP32-S31。** 发射 LTE 信号、完成测试卡鉴权、给手机发网页，全由这颗芯片完成。
 
+> [!WARNING]
+> **无线电发射警告 · 仅限获准的射频屏蔽实验环境**
+> 烧写、上电或复位后，开发板可能自动发射，即使没有写入测试卡资料。**接 USB 前先闭合屏蔽箱并隔离参考通路，开箱前先断电。**
+>
+> 我们在受控的屏蔽环境中完成了测试。请遵守当地无线电管理法规，取得所需许可，合理使用频谱，避免干扰其他用户。
+
+[快速上手](docs/getting-started.zh-CN.md) · [写卡](docs/usim.zh-CN.md) · [配置](docs/settings.zh-CN.md) · [架构](docs/architecture.zh-CN.md) · [实测](docs/results.zh-CN.md) · [RC 滤波器](docs/esp32s31-rc-filter.zh-CN.md) · [路线图](ROADMAP.zh-CN.md)
+
 <p align="center"><a href="docs/figures/chipcell-vivo-s17t.jpg"><img src="docs/figures/chipcell-vivo-s17t.jpg" width="640" alt="ESP32-S31 开发板与 vivo S17t 同框，手机状态栏显示 4G，浏览器显示 Welcome to ChipCell."></a></p>
 
 **vivo S17t · LTE B41 · 中心频率 2500 MHz · 带宽 5 MHz · TDD**<br>
@@ -17,10 +25,6 @@
 2. **逆向解析 ESP32-S31 发射侧 RC 滤波器。** 我们定位了控制发射带宽的一对寄存器和一个模式位，在宽、窄两种模式下各实测了 17 档配置。[寄存器配置、频谱仪原图与实测数据](docs/esp32s31-rc-filter.zh-CN.md)
 
 一次服务一部手机，默认只提供本地网页。手机提示“无法访问互联网”属正常现象。一次[屏蔽环境下的 10 分钟测试](docs/results.zh-CN.md)中，手机收到 **59/60 份完整网页**，另一次连接超时。
-
-[快速上手](docs/getting-started.zh-CN.md) · [测试卡写卡](docs/usim.zh-CN.md) · [修改参数](docs/settings.zh-CN.md) · [实测结果](docs/results.zh-CN.md) · [路线图](ROADMAP.zh-CN.md)
-
-**请合理使用无线电频谱资源。** 我们在受控的射频屏蔽环境中完成了手机接入实验。请遵守所在地的无线电管理法律法规，取得所需许可，避免干扰其他无线电用户。**烧写、上电或复位后均可能自动发射，即使尚未配置测试卡。** 仅在获准且射频隔离的实验环境中使用，打开屏蔽箱前请先断电。
 
 [![手机通过 LTE 访问同一颗 ESP32-S31 上的网页。CPU1 控制射频时序，CPU0 处理基带，lwIP 提供网页。底部为十个 TDD 子帧。](docs/figures/architecture.zh-CN.svg)](docs/figures/architecture.zh-CN.svg)
 
