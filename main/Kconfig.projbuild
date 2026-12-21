@@ -43,7 +43,7 @@ menu "ChipCell"
         int "Duration of a shielded lab run (seconds)"
         depends on CHIPCELL_SHIELDED_TX
         range 60 3600
-        default 60
+        default 300
 
     config CHIPCELL_PRACH
         bool "Listen for LTE random access preambles in odd radio frames"
