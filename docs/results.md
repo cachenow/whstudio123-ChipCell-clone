@@ -4,6 +4,35 @@
 
 A complete response on the handset demonstrates end-to-end delivery. A playback counter measures local timing. Offline replay checks only the injected inputs. The runs below used different builds and should be evaluated separately.
 
+## Investigating the resets and uplink stalls
+
+The tests below used an ESP32-S31 N16R16 at 320 MHz and one vivo S17t with a test USIM. The setup was shielded. Wi-Fi and Ethernet were off. The cell was B41 at 2500 MHz, 5 MHz TDD, PCI 42. All times start at `event=on_air` unless stated otherwise.
+
+### What changed
+
+- **Reset during TCP setup.** A diagnostic build of the earlier code reset during the first GET. The recorded PC was in the ROM reset routine. The ROM path used when opening TCP connections reads a stack guard in bank B, which becomes inaccessible when the radio owns it. This is a plausible trigger. We could not recover the original fault stack. The [new TCP path](../main/lwip_isn.c) uses lwIP’s software implementation. With RF off, 100,000 calls to the sequence number hook completed alongside 9,684 bank switches. This test exercised the hook only.
+- **Missed random access.** [CPU1](../main/prach_radio.h) now lets CPU0 finish using the capture buffer until the 150 µs setup cutoff. `PRACH_TIMING` separates ownership conflicts from late setup.
+- **Uplink offset.** In one diagnostic run, the last one-second mean before a gap was −824 Hz. We could not tell whether the phone kept transmitting. The [new phase check](../main/msg3.c) handles a known ambiguity around ±1 kHz. It does not alter the transmit reference.
+- **GET received, empty response.** When the request ends with TCP FIN, the receive window in the pinned lwIP is still one byte short during the data callback. After consuming all bytes, closing the connection could cause a reset and discard the queued page. The [HTTP handler](../main/page.c) now performs a graceful close in this case. A host loopback test using the SDK’s lwIP reproduced the reset for GET, split GET, HEAD and a missing file. After the fix, all four responses matched expectations. All 54 possible two-part splits of a 55-byte GET, with FIN on the second part, returned the exact 275-byte response. This test isolates a TCP failure mode. We did not capture the flags of individual failed requests on the phone.
+
+### How to repeat the ten-minute test
+
+1. In the [build settings](settings.md) set `CONFIG_CHIPCELL_LAB_SECONDS=600`. Keep the default HTTP server, leave holdover off and follow the [setup instructions](getting-started.md).
+2. Use the first serial `event=on_air` as time zero. Disable airplane mode then. Keep Wi-Fi off. Once per second, record LTE, PLMN, PCI, channel, registration and data connection state. Sampling can miss short interruptions.
+3. At 7 s and every 10 s through 597 s, check that `172.16.0.1` routes from `172.16.0.2`. Count a missing route as a missed check. Otherwise open a new TCP connection for one GET. Compare the entire response including the 166-byte body. Count zero bytes, timeouts and mismatches separately. Latency includes ADB and TCP setup.
+4. Require 60 correct replies, no observed loss of service after attachment, 120,000/120,000 half-frames and `tx_complete rf=off`. Record bearer restorations separately. A positive `HTTP get` counter only confirms receipt of headers.
+
+### Engineering runs before the HTTP fix
+
+- **Calibration.** Six starts failed to decode a MIB despite the connected reference. All stopped with RF off. A separate 60 s experiment using a recent +8,800 Hz measurement returned 7/8 ordinary GETs and 4/4 split GETs. One request timed out. The default build requires fresh calibration.
+- **TCP and PRACH changes, before phase correction.** A diagnostic build based on `61711cb` used a fresh 2330 MHz PCI 186 reference (+8,400 Hz at 2500 MHz). A lab fallback was present but unused. Of 60 checks, three had no route before registration. All **57/57** transmitted GETs matched (median 354 ms, P95 2,032 ms, maximum 3,075 ms). The phone reported connected from 37.425 to 599.424 s. The board played all 120,000 half-frames, skipped no PRACH captures and had no late feedback. It recorded five bearer restorations, one uplink sequence gap and one drop.
+- **Phase correction, 60 s diagnostic run on `ca12c85`.** Fresh calibration took 2.373 s and applied +11,000 Hz. All 8 ordinary GETs (median 380.5 ms), 4 split GETs, HEAD and 404 matched. All 2,449 first data transmissions passed CRC. Both blocks reported beyond ±1 kHz passed CRC. All 12,000 half-frames played with zero missed PRACH captures or late feedback.
+- **Same PHY, 600 s without detailed logging.** The `ca12c85` firmware used a fresh +10,800 Hz correction. The phone reported LTE data from 5.418 to 599.443 s. Of 60 scheduled checks, 53 returned the exact page (median 387 ms, P95 1,384 ms, maximum 3,287 ms). Five returned no bytes with exit status 0. Two exited with status 1 after about 4.1 s. The server counted 58 GETs. Playback completed all 120,000 half-frames, with two bearer restorations and no PRACH skips.
+
+### Offline uplink comparison
+
+For each offset we injected 64 known 26-byte payloads, each with four separately decoded redundancy versions. We compared the complete payload and CRC. The noisy sweep used nine offsets from −1,500 to +1,500 Hz with ±40 Hz jitter. The receiver recovered **2,302/2,304** blocks, up from **1,211/2,304**. Both remaining errors were in the +1,500 Hz group. None of 256 noise-only windows passed CRC. In the 0 → +824 → +1,030 → 0 Hz step test, correct blocks rose from 130/256 to 256/256. These are synthetic receiver tests. They cannot establish why a particular HTTP request timed out.
+
 ## Browser demonstration and repeat runs
 
 We flashed the N16R16 package from `3b66c11` with the [documented command](getting-started.md), retaining the provisioned test subscriber. The bootloader, partition table and application all passed write verification. Tests used one vivo S17t in an RF-shielded setup, 5 MHz TDD on B41 at 2500 MHz, with Wi-Fi and Ethernet off.
@@ -20,9 +49,9 @@ We flashed the N16R16 package from `3b66c11` with the [documented command](getti
 
 **Results varied across starts.** In the preceding browser run the phone registered, but the page failed to load. The board reported five HTTP timeouts and no completed GET request headers. A separate command-line repeat returned the expected body for 2/8 ordinary GETs and 0/4 split GETs. The last split requests ran into the end of the broadcast window. In a power-on run the phone received one complete page, then lost service about ten seconds after the first connected sample. JTAG later reported reset cause 26. The successful screenshot demonstrates one page load.
 
-After restoring the 60-second image, 5/8 ordinary GETs returned the exact response (557 ms median among successes). The first two split GETs succeeded. The next check spanned shutdown and the last started after RF was off, so neither is counted. The board played all 12,000 half-frames but skipped one PRACH receive window and reported `state=tx_failed rf=off`. [The receive check](../main/prach_radio.h) skips when the worker is busy or less than 150 µs remain. The counter cannot distinguish those causes.
+After restoring the 60-second image, 5/8 ordinary GETs returned the exact response (557 ms median among successes). The first two split GETs succeeded. The next check spanned shutdown and the last started after RF was off, so neither is counted. The board played all 12,000 half-frames but skipped one PRACH receive window and reported `state=tx_failed rf=off`. [The receive check](../main/prach_radio.h) skips when the worker is busy or less than 150 µs remain. That build counted both causes together.
 
-## Ten-minute continuity checks · failed
+## Earlier ten-minute checks · failed
 
 ### Repeat with the release configuration
 
