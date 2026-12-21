@@ -84,8 +84,22 @@ static bool listen_sf3(playback *p, const chipcell_rf_profile_t *profile, unsign
                        const char **reason)
 {
     unsigned target = at + S31_CPU_US(RA_START_US);
-    if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE) ||
-        (int32_t)(target - esp_cpu_get_cycle_count()) < (int)S31_CPU_US(150)) {
+    // CPU0 can still own capture while finishing the previous UL job.
+    // Give it the unused lead time, never the RF setup or tail budget.
+    unsigned cutoff = target - S31_CPU_US(150);
+    bool busy = __atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE);
+    if (busy) {
+        unsigned start = esp_cpu_get_cycle_count();
+        ra.prach_waits++;
+        while ((int32_t)(cutoff - esp_cpu_get_cycle_count()) > 0 && busy)
+            busy = __atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE);
+        unsigned waited = esp_cpu_get_cycle_count() - start;
+        if (waited > ra.prach_wait_max)
+            ra.prach_wait_max = waited;
+    }
+    if (busy || (int32_t)(cutoff - esp_cpu_get_cycle_count()) < 0) {
+        ra.prach_busy += busy;
+        ra.prach_late += !busy;
         ra.skipped++;
         stage_tail(p, h);
         return true;
@@ -500,6 +514,9 @@ static bool ra_finish(bool rf)
         printf("PRACH hits=%u skipped=%u\n", ra.detections, ra.skipped);
 #endif
     }
+    if (ra.skipped || (CELL_VERBOSE && ra.prach_waits))
+        printf("PRACH_TIMING rf=%u waits=%u max_cycles=%u busy=%u late=%u\n",
+               rf, ra.prach_waits, ra.prach_wait_max, ra.prach_busy, ra.prach_late);
     CELL_DETAIL("PRACH rf=%u captures=%u skipped=%u analyzed=%u hits=%u peak_mean_max=%u clipped_max=%u "
            "adc_words=%u lag_max_cycles=%u restore_max_cycles=%u dsp_max_cycles=%u\n",
            rf, ra.captures, ra.skipped, ra.complete, ra.detections, ra.strongest, ra.clip_max, ra.count,

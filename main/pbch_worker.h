@@ -47,6 +47,7 @@ static const char *response_status(unsigned half)
 #define RA_JOB (1u << 31)
 typedef struct {
     unsigned captures, skipped, restore_max, count, lag_max;
+    unsigned prach_waits, prach_busy, prach_late, prach_wait_max;
     unsigned busy;
 #ifdef CONFIG_CHIPCELL_RAR
     bool rehearse;
