@@ -16,6 +16,7 @@
 #include "rf_channel.h"
 #include "diagnostics.h"
 #include "progress.h"
+#include "airtime.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -217,6 +218,12 @@ bool replay(bool rf, unsigned halves)
         }
     }
     unsigned next_idle = IDLE_HALF;
+#ifdef CONFIG_CHIPCELL_EXTEND_ON_UE
+    const unsigned window = halves;
+    const bool renewable = rf;
+#else
+    const bool renewable = false;
+#endif
     unsigned peak = 0, copy_max = 0, tail_max = 0, done = 0, fill_max = 0;
     if (ok) {
         stage_lead(&p, 0);
@@ -232,7 +239,7 @@ bool replay(bool rf, unsigned halves)
         const int step = tx_hz() * (int)(S31_CPU_US(5000) / 1000);
         int residual = 0;
         unsigned next = at;
-        for (unsigned h = 0; h < halves; h++) {
+        for (unsigned h = 0; before_end(h, halves); h++) {
             at = next;
             residual += step;
             int cycles = residual / (int)(RF_CENTER_HZ / 1000);
@@ -247,8 +254,10 @@ bool replay(bool rf, unsigned halves)
             // and the next lead here. No copy in the short sf4/9 -> sf0/5 gap.
             // Start the following frame's PBCH nearly 9 ms before its RF deadline.
             reason = "pbch_submit";
-            if (!(h & 1) && h + 2 < halves &&
-                xTaskNotify(renderer, h + 2, eSetValueWithoutOverwrite) != pdPASS) {
+            // A registration in the final frame can renew the deadline
+            // after this submission slot. Prepare its PBCH speculatively.
+            if (!(h & 1) && (renewable || before_end(h + 2, halves)) &&
+                xTaskNotify(renderer, job_word(0, h + 2), eSetValueWithoutOverwrite) != pdPASS) {
                 ok = false;
                 break;
             }
@@ -260,9 +269,9 @@ bool replay(bool rf, unsigned halves)
             bool listen = h % 4 == 2;
 #ifdef CONFIG_CHIPCELL_RAR
             enum sf7_kind kind = sf7_plan(h, halves);
-            if (ra.grant_ready && ra.grant_ready == h) {
+            if (ra.grant_pending && ra.grant_ready == h) {
                 // The SF1 containing the grant has actually finished.
-                ra.grant_ready = 0;
+                ra.grant_pending = false;
                 ra.grants++;
                 if (ra.session_blocks++)
                     ra.repeat_grants++;
@@ -280,14 +289,14 @@ bool replay(bool rf, unsigned halves)
             if (ra.refresh && !ra.reacquire && h % HALF_COUNT != 10)
                 listen = false;
             if (ra.refresh && !ra.reacquire && h % 4 == 1 && (h % HALF_COUNT != 9 || active) &&
-                h + 1 < halves &&
+                before_end(h + 1, halves) &&
                 ra.refresh != h + 1 && (kind == SF7_NONE || kind == SF7_UL) && !ra.msg3_due &&
                 !__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE) && drb_pending()) {
                 if (kind == SF7_UL) {
                     ra.data_due = h + 1;
                 } else {
                     __atomic_store_n(&ra.busy, 1, __ATOMIC_RELEASE);
-                    if (xTaskNotify(renderer, DRB_JOB | (h + 1), eSetValueWithoutOverwrite) == pdPASS)
+                    if (xTaskNotify(renderer, job_word(DRB_JOB, h + 1), eSetValueWithoutOverwrite) == pdPASS)
                         ra.data_due = h + 1;
                     else
                         __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
@@ -313,7 +322,7 @@ bool replay(bool rf, unsigned halves)
                 !ra.setup_due && !ra.sr_until &&
                 !__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE)) {
                 __atomic_store_n(&ra.busy, 1, __ATOMIC_RELEASE);
-                if (xTaskNotify(renderer, (1u << 27) | ra.refresh, eSetValueWithoutOverwrite) != pdPASS)
+                if (xTaskNotify(renderer, job_word(1u << 27, ra.refresh), eSetValueWithoutOverwrite) != pdPASS)
                     __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
             }
             bool refresh = ra.refresh && h == ra.refresh;
@@ -347,7 +356,7 @@ bool replay(bool rf, unsigned halves)
             if (spent > tail_max)
                 tail_max = spent;
             begin = esp_cpu_get_cycle_count();
-            if (h + 1 < halves) {
+            if (before_end(h + 1, halves)) {
                 stage_base(&p, h + 1);
                 if (h & 1) {
                     reason = "pbch_late";
@@ -381,7 +390,7 @@ bool replay(bool rf, unsigned halves)
                     ok = false;
                     break;
                 }
-                feedback = ra.msg3_captures + ra.ul_captures != captures && h + 1 < halves;
+                feedback = ra.msg3_captures + ra.ul_captures != captures && before_end(h + 1, halves);
             }
 #ifdef CONFIG_CHIPCELL_ECHO_PROBE
             if (rf && h == ack_due && h && (kind == SF7_NONE || kind == SF7_GRANT)) {
@@ -403,7 +412,7 @@ bool replay(bool rf, unsigned halves)
                 if (ready) {
                     ra.dl_ndi = !ra.dl_ndi;
                     tail_points = RAR_POINTS;
-                    resume = h + 1 < halves;
+                    resume = before_end(h + 1, halves);
                 } else {
                     restore_tail(&p, h);
 #ifdef CONFIG_CHIPCELL_IP
@@ -425,7 +434,7 @@ bool replay(bool rf, unsigned halves)
                     }
                     ra.dl_ndi = !ra.dl_ndi;
                     tail_points = RAR_POINTS;
-                    resume = h + 1 < halves;
+                    resume = before_end(h + 1, halves);
                     if (cell.waiting) {
                         // The final DL segment solicits an uplink response.
                         // Allow time for SIM processing with further small
@@ -451,7 +460,7 @@ bool replay(bool rf, unsigned halves)
             } else if ((setup || status) ? stage_setup(&p, h, at, status)
                                          : (!occupied && stage_response(&p, h, at))) {
                 tail_points = RAR_POINTS;
-                resume = h + 1 < halves;
+                resume = before_end(h + 1, halves);
             }
 #endif
 #ifdef CONFIG_CHIPCELL_RAR
@@ -484,7 +493,7 @@ bool replay(bool rf, unsigned halves)
 #endif
             // Idle task gets a tick only in a measured slack window once per second.
             // Continuous grants can occupy the same phase for a whole SDU.
-            if (h >= next_idle &&
+            if (!before_end(h, next_idle) &&
                 (int32_t)(at + S31_CPU_US(3968) - esp_cpu_get_cycle_count()) > (int)S31_CPU_US(1400)) {
                 vTaskDelay(1);
                 next_idle = h + 192;
@@ -545,6 +554,19 @@ bool replay(bool rf, unsigned halves)
 #endif
             if (rf && h == 0)
                 reached(CELL_AIR);
+#ifdef CONFIG_CHIPCELL_EXTEND_ON_UE
+            // CPU1 sets last_ul_ok on entry to the registered state or
+            // matching positive CRC feedback. Only read the worker's
+            // parsed-MAC timestamp after acquiring that exact feedback.
+            if (rf && ra.refresh && ra.last_ul_ok == h) {
+                bool joined = dcch && cell.ctx.stage == EPS_REGISTERED;
+                if (joined || (kind == SF7_UL && ra.heard_half == h)) {
+                    halves = air_deadline(h, window);
+                    ra.run_end = halves;
+                    reached(joined ? CELL_TIMER_ARMED : CELL_UE_REPLY);
+                }
+            }
+#endif
             done++;
         }
     }

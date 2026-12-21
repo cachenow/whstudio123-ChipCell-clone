@@ -92,8 +92,13 @@ static const char *run(void)
         unsigned count = eps_prepare();
         printf("EPS vectors=%u auth=%s\n", count, count ? "ready" : "unavailable");
 #endif
-        printf("ChipCell phase=broadcast MHz=%u bandwidth_MHz=5 plmn=00101 pci=42 seconds=%u\n",
-               RF_CARRIER_MHZ, (unsigned)CONFIG_CHIPCELL_LAB_SECONDS);
+        printf("ChipCell phase=broadcast MHz=%u bandwidth_MHz=5 plmn=00101 pci=42 seconds=%u timer=%s\n",
+               RF_CARRIER_MHZ, (unsigned)CONFIG_CHIPCELL_LAB_SECONDS,
+#ifdef CONFIG_CHIPCELL_EXTEND_ON_UE
+               "idle");
+#else
+               "fixed");
+#endif
         bool sent = replay(true, CONFIG_CHIPCELL_LAB_SECONDS * 200u);
 #ifdef CONFIG_CHIPCELL_RAR
         eps_close();
@@ -131,6 +136,9 @@ static void monitor_progress(void)
 #else
         [CELL_DATA_READY] = "ChipCell event=bearer_ready ue=172.16.0.2 url=http://172.16.0.1/",
 #endif
+        [CELL_TIMER_ARMED] = "ChipCell event=idle_timer_renewed",
+        [CELL_UE_REPLY] = "ChipCell event=ue_reply",
+        [CELL_IPV4] = "ChipCell event=ipv4_up",
         [CELL_HTTP_SYN] = "ChipCell event=http_syn",
         [CELL_HTTPS_ATTEMPT] = "ChipCell event=port_443 unsupported",
         [CELL_HTTP_CONNECTED] = "ChipCell event=http_connected",

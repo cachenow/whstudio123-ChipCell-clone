@@ -230,6 +230,7 @@ static void pump(void *unused)
 #endif
         packet *s = front(&tx, current);
         if (s && current == LOAD(epoch)) {
+            reached(CELL_IPV4);
             // Always reserve Ethernet headroom, even for a local ICMP echo.
             bool local = !memcmp(s->bytes + 16, "\xac\x10\0\1", 4);
 #ifdef CONFIG_CHIPCELL_ETHERNET

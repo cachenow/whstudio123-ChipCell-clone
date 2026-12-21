@@ -52,6 +52,7 @@ typedef struct {
 #ifdef CONFIG_CHIPCELL_RAR
     bool rehearse;
     unsigned sr_until, sr_windows, sr_hits, sr_forced, sr_missed, sr_expired, sr_peak, sr_max;
+    bool grant_pending;
     unsigned grant_ready, grants, grant_max, ul_due, ul_captures, ul_missed, ul_decoded, ul_crc, ul_max,
         ul_ack, ul_nack, ul_forced;
     unsigned ul_srb2, ul_other, ul_bsr, ul_group, ul_index, ul_srb, ul_first;
@@ -64,6 +65,7 @@ typedef struct {
 #ifdef CONFIG_CHIPCELL_IP
     unsigned run_end, chain_at, chained, chain_max;
     unsigned first_crc, first_seen, with_ul, render_data_max;
+    unsigned valid_mac, drb_mac, srb_mac, bad_mac, heard_half;
     unsigned job_data, data_due, data_ready, data_played, data_deferred;
     unsigned last_ul_ok, reacquire_windows, reacquire_cycles;
     bool reacquire;
@@ -159,8 +161,17 @@ static void process_ul(unsigned half)
             ra.first_crc += r.crc_ok;
         }
         first_ul m;
-        bool more = r.crc_ok && parse_block(r.mac, 26, &m) && drb_receive(&m, r.mac, 26);
+        bool parsed = r.crc_ok && parse_block(r.mac, 26, &m);
+        bool more = parsed && drb_receive(&m, r.mac, 26);
+        if (parsed)
+            ra.heard_half = half;
         __atomic_store_n(&ra.feedback, (half << 3) | (more ? 2u : 0u) | r.crc_ok, __ATOMIC_RELEASE);
+        if (parsed) {
+            ra.valid_mac++;
+            ra.drb_mac += m.lcid == DRB_LCID;
+            ra.srb_mac += m.lcid == 1 || m.lcid == 2;
+        } else if (r.crc_ok)
+            ra.bad_mac++;
         if (abs(r.residual_hz) > 1000) {
             ra.rx_turns++;
             ra.rx_turn_crc += r.crc_ok;
@@ -369,17 +380,26 @@ static void process_ra(unsigned half)
 static TaskHandle_t renderer;
 static unsigned published;
 static unsigned render_max;
+static uint32_t worker_half;
 static void render_task(void *unused)
 {
     for (;;) {
         uint32_t request = 0;
         if (xTaskNotifyWait(0, UINT32_MAX, &request, portMAX_DELAY) != pdTRUE)
             continue;
+        // EPS carries no timestamp. It must not reset the epoch.
+#ifdef CONFIG_CHIPCELL_RAR
+        if (request == EPS_JOB) {
+            advance_link();
+            continue;
+        }
+#endif
+        worker_half = job_half(worker_half, request);
 #ifdef CONFIG_CHIPCELL_PRACH
 #ifdef CONFIG_CHIPCELL_RAR
 #ifdef CONFIG_CHIPCELL_IP
         if (request & DRB_JOB) {
-            render_data(request & ~DRB_JOB);
+            render_data(worker_half);
             __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
             continue;
         }
@@ -387,37 +407,33 @@ static void render_task(void *unused)
         if (request & (1u << 27)) {
             const uint8_t ta[18] = {0x3d, 31, 31};
             if (dcch_render(&capture.rar, ta))
-                ra.ta_ready = request & ~(1u << 27);
+                ra.ta_ready = worker_half;
             __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
-            continue;
-        }
-        if (request & EPS_JOB) {
-            advance_link();
             continue;
         }
         if (request & UL_JOB) {
             if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE))
-                process_ul(request & ~UL_JOB);
+                process_ul(worker_half);
             continue;
         }
         if (request & MSG3_JOB) {
             if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE))
-                process_msg3(request & ~MSG3_JOB);
+                process_msg3(worker_half);
             continue;
         }
 #endif
         if (request & RA_JOB) {
             if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE))
-                process_ra(request & ~RA_JOB);
+                process_ra(worker_half);
             continue;
         }
 #endif
         unsigned start = esp_cpu_get_cycle_count();
-        render_pbch((request / 2) % 1024);
+        render_pbch((worker_half / 2) % 1024);
         unsigned elapsed = esp_cpu_get_cycle_count() - start;
         if (elapsed > render_max)
             render_max = elapsed;
-        __atomic_store_n(&published, request, __ATOMIC_RELEASE);
+        __atomic_store_n(&published, worker_half, __ATOMIC_RELEASE);
     }
 }
 
@@ -429,6 +445,7 @@ static bool start_renderer(void)
         renderer = xTaskCreateStaticPinnedToCore(render_task, "pbch", sizeof stack, NULL, 7, stack, &task, 0);
     if (!renderer)
         return false;
+    worker_half = 0;
     render_max = 0;
     __atomic_store_n(&published, 0, __ATOMIC_RELEASE);
     return true;

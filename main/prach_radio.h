@@ -147,7 +147,7 @@ static bool listen_sf3(playback *p, const chipcell_rf_profile_t *profile, unsign
 static bool submit_ra(unsigned h)
 {
     __atomic_store_n(&ra.busy, 1, __ATOMIC_RELEASE);
-    if (xTaskNotify(renderer, RA_JOB | h, eSetValueWithoutOverwrite) == pdPASS)
+    if (xTaskNotify(renderer, job_word(RA_JOB, h), eSetValueWithoutOverwrite) == pdPASS)
         return true;
     __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
     return false;
@@ -180,7 +180,7 @@ static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
         return SF7_NONE;
 #endif
     if (ra.pending && rar_opportunity(h) && grant_half(h) == h) {
-        if (h + 5 < halves)
+        if (before_end(h + 5, halves))
             return SF7_GRANT;
         ra.pending = false;
         ra.deadlines++;
@@ -195,7 +195,7 @@ static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
     // phase 15. Reserve phase 1 for preparing TA when it is due.
     // Bound the whole HARQ train to this next 80 ms period.
     bool early = ra.refresh && h % HALF_COUNT == 15 && h - ra.last_ul_ok < HALF_COUNT &&
-                 ra.refresh != h + 3 && h + 5 < halves;
+                 ra.refresh != h + 3 && before_end(h + 5, halves);
     if (early && !ra.msg3_due && !ra.sr_until && !ra.ul_due && !ra.setup_due &&
         !ra.dl_due && !ra.status_due) {
         ra.session_blocks = 0;
@@ -205,7 +205,7 @@ static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
     // Base opportunities in phases 3 and 7. A scheduled retry or
     // continuation always takes precedence at the top of this function.
     if (ra.refresh && !ra.msg3_due && !ra.pending && !ra.ul_due &&
-        rar_opportunity(h) && grant_half(h) == h && h + 5 < halves) {
+        rar_opportunity(h) && grant_half(h) == h && before_end(h + 5, halves)) {
         ra.session_blocks = 0;
         ra.direct++;
         return SF7_GRANT;
@@ -213,7 +213,7 @@ static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
 #endif
     // Sample alternate SR occasions, never the SIB2 staging window.
     // SF1 in h+1 grants SF7 in h+2, PHICH follows in h+3.
-    return ra.sr_until && rar_opportunity(h) && grant_half(h) + 5 < halves ? SF7_SR : SF7_NONE;
+    return ra.sr_until && rar_opportunity(h) && before_end(grant_half(h) + 5, halves) ? SF7_SR : SF7_NONE;
 }
 
 // Both SR and continuation use the same PID (SF7). Toggle NDI only
@@ -233,6 +233,7 @@ static bool schedule_block(playback *p, unsigned h, unsigned at, const char **re
     if (cycles > ra.grant_max)
         ra.grant_max = cycles;
     ra.ndi = !ra.ndi;
+    ra.grant_pending = true;
     ra.grant_ready = h + 1;
     ra.sr_until = 0;
     ra.pending = false;
@@ -259,7 +260,7 @@ static bool listen_sf7(playback *p, const chipcell_rf_profile_t *profile, unsign
     // TDD1, same PID. Keep h+2 (new SF7) and h+4 (retry) free of
     // phase 15. At phase 11 the next SF7 would lack a retry window.
     if (kind == SF7_UL && ra.refresh && !ra.reacquire && h % HALF_COUNT <= 9 &&
-        h + 5 < ra.run_end && (int32_t)(target - esp_cpu_get_cycle_count()) > (int)S31_CPU_US(480) &&
+        before_end(h + 5, ra.run_end) && (int32_t)(target - esp_cpu_get_cycle_count()) > (int)S31_CPU_US(480) &&
         prepare_continuation(!ra.ndi))
         ra.chain_at = h;
 #endif
@@ -326,7 +327,7 @@ static bool listen_sf7(playback *p, const chipcell_rf_profile_t *profile, unsign
     ra.feedback_submit = esp_cpu_get_cycle_count();
     __atomic_store_n(&ra.busy, 1, __ATOMIC_RELEASE);
     *reason = "sf7_submit";
-    if (xTaskNotify(renderer, (kind == SF7_UL ? UL_JOB : MSG3_JOB) | h, eSetValueWithoutOverwrite) !=
+    if (xTaskNotify(renderer, job_word(kind == SF7_UL ? UL_JOB : MSG3_JOB, h), eSetValueWithoutOverwrite) !=
         pdPASS) {
         __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
         return false;
@@ -357,13 +358,14 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
     // Bits 31..3 identify the capture. Bit 0 = CRC, bit 1 = setup or
     // another uplink grant, bit 2 = final cumulative RLC acknowledgement.
     unsigned decision = __atomic_load_n(&ra.feedback, __ATOMIC_ACQUIRE);
-    bool ready = (decision >> 3) == h;
+    bool ready = (decision >> 3) == (h & (UINT32_MAX >> 3));
     bool ack = ready && (decision & 1);
 #if defined(CONFIG_CHIPCELL_IP) && defined(CONFIG_SPIRAM)
     bool chain = connected && ack && (decision & 2) && ra.chain_at == h && ra.session_blocks < 512;
     if (chain) {
         commit_continuation(p);
         ra.ndi = !ra.ndi;
+        ra.grant_pending = true;
         ra.grant_ready = h + 1;
         ra.round = 0;
         ra.chained++;
@@ -391,7 +393,7 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
         if (!ack) {
             // A NACK retransmits at SF7 ten ms later. Never promise an
             // ADC window during the full SIB2 restage or beyond playback.
-            if (ready && ra.round < 3 && (h + 2) % HALF_COUNT != 15 && h + 3 < halves) {
+            if (ready && ra.round < 3 && (h + 2) % HALF_COUNT != 15 && before_end(h + 3, halves)) {
                 ra.round++;
                 ra.ul_due = h + 2;
                 ra.retries++;
@@ -405,7 +407,7 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
         else if (decision & 4) {
             // SF4 only in odd frames. Even frames need their full lead.
             unsigned due = h + (h % 4 == 1 ? 1 : 3);
-            if (due < halves)
+            if (before_end(due, halves))
                 ra.status_due = due;
             else
                 ra.deadlines++;
@@ -427,7 +429,7 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
         // for Msg4, leaving the lead of every even frame undisturbed.
         ra.setup_due = h + (h % 4 == 1 ? 1 : 3);
     } else if (!ack && ready && ra.msg3_round < 3 && (h + 2) % HALF_COUNT != 15 &&
-               h + 6 < halves && !ra.refresh) {
+               before_end(h + 6, halves) && !ra.refresh) {
         // SIB2 maxHARQ-Msg3Tx=4. TDD1 SF7 is repeated every 10 ms.
         ra.msg3_round++;
         ra.msg3_retries++;
@@ -546,6 +548,10 @@ static bool ra_finish(bool rf)
     CELL_DETAIL("REACQUIRE cycles=%u windows=%u last_ul_ok=%u\n", ra.reacquire_cycles,
            ra.reacquire_windows, ra.last_ul_ok);
     CELL_DETAIL("DATA_DL after_ul=%u render_max_cycles=%u\n", ra.with_ul, ra.render_data_max);
+    if (rf)
+        printf("UE_UL valid_mac=%u drb=%u srb=%u invalid_mac=%u ip=%u invalid_drb=%u gaps=%u drops=%u\n",
+               ra.valid_mac, ra.drb_mac, ra.srb_mac, ra.bad_mac, drb_stats.up,
+               drb_stats.invalid, drb_stats.gaps, drb_stats.dropped);
     CELL_DETAIL("DATA_UL first_crc=%u first_seen=%u\n", ra.first_crc, ra.first_seen);
     CELL_DETAIL("UL_CHAIN grants=%u commit_max_cycles=%u\n", ra.chained, ra.chain_max);
     CELL_DETAIL("RX_TRACK peak_hz=%u final_hz=%d\n", ra.rx_peak, ra.rx_trim);

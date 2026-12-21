@@ -40,7 +40,7 @@ menu "ChipCell"
             Extend the normal 10.24-second SFN cycle for timing measurements.
 
     config CHIPCELL_LAB_SECONDS
-        int "Duration of a shielded lab run (seconds)"
+        int "Idle timeout or fixed broadcast duration (seconds)"
         depends on CHIPCELL_SHIELDED_TX
         range 60 3600
         default 300
@@ -86,6 +86,16 @@ menu "ChipCell"
             Enable DRB1 after protected registration. Reserve 172.16.0.0/30
             for LTE. By default the board serves a local page without a cable.
             This does not enable RF transmission.
+
+    config CHIPCELL_EXTEND_ON_UE
+        bool "Renew the broadcast timer while a registered UE responds"
+        depends on CHIPCELL_IP && CHIPCELL_SHIELDED_TX
+        default y
+        help
+            Registration or service restoration and valid scheduled
+            uplink responses restart the idle timeout. A responding UE
+            can keep RF on indefinitely. Disable for fixed-length tests.
+            Always disconnect power before opening the RF enclosure.
 
     config CHIPCELL_ECHO_PROBE
         bool "Send local downlink echo probes during a shielded attach test"
