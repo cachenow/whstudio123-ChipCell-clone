@@ -2,14 +2,14 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-<a href="docs/figures/vivo-s17t-lte.png"><img src="docs/figures/vivo-s17t-lte.png" align="right" width="200" alt="A vivo S17t displays Welcome to ChipCell over 4G"></a>
-
 **How small can an LTE base station be if all you want is for one phone to load one web page?**
 
 **We fit it on a single ESP32-S31.** The same chip transmits the LTE signal, authenticates the test SIM and serves the page.
 
+<p align="center"><a href="docs/figures/chipcell-vivo-s17t.jpg"><img src="docs/figures/chipcell-vivo-s17t.jpg" width="640" alt="ESP32-S31 development board beside a vivo S17t showing 4G and the ChipCell page in its browser"></a></p>
+
 **vivo S17t · LTE Band 41 · 2500 MHz · 5 MHz TDD**<br>
-The [original screenshot](docs/figures/vivo-s17t-lte.png) shows the phone's built-in browser displaying the [166-byte page](docs/results.md) at `http://172.16.0.1/`. Wi-Fi on the phone and Ethernet on the board were both off.
+With Wi-Fi off and the Ethernet cable unplugged, the phone’s built-in browser loaded the [166-byte page](docs/results.md) over LTE from `http://172.16.0.1/`. [View the original phone screenshot](docs/figures/vivo-s17t-lte.png)
 
 ## Key contributions
 
@@ -19,8 +19,6 @@ The [original screenshot](docs/figures/vivo-s17t-lte.png) shows the phone's buil
 One phone can load a local page. A “no internet” warning is expected. In a shielded [ten-minute run](docs/results.md), the phone received **59 of 60 pages**. One connection timed out.
 
 [Get started](docs/getting-started.md) · [Set up a test SIM](docs/usim.md) · [Change settings](docs/settings.md) · [Results](docs/results.md) · [Roadmap](ROADMAP.md)
-
-<br clear="right">
 
 **Responsible radio use.** We tested the phone in a controlled, RF-shielded environment. Follow local spectrum regulations, obtain any required authorization and prevent interference with other users. **Flashing, powering up or resetting can start transmission even without a subscriber.** Use only in an authorized, RF-isolated lab. Disconnect power before opening the enclosure.
 
