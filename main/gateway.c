@@ -9,6 +9,8 @@
 #include "lwip/dns.h"
 #else
 #include "page.h"
+#include "lwip/udp.h"
+#include "local_dns.h"
 #endif
 #include "lwip/tcpip.h"
 #include "lwip/timeouts.h"
@@ -45,6 +47,31 @@ static bool initialized;
 static unsigned drops, injected, returned, sessions, offline;
 #define LOAD(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
 #define STORE(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELEASE)
+
+#ifndef CONFIG_CHIPCELL_ETHERNET
+static struct udp_pcb *resolver;
+static unsigned questions, answers;
+
+static void local_query(void *arg, struct udp_pcb *pcb, struct pbuf *b, const ip_addr_t *src, u16_t port)
+{
+    uint8_t msg[288];
+    unsigned size = b->tot_len;
+    if (IP_IS_V4(src) && ip4_addr_get_u32(ip_2_ip4(src)) == PP_HTONL(0xac100002) && port &&
+        size <= sizeof msg && pbuf_copy_partial(b, msg, size, 0) == size) {
+        size = local_answer(msg, size, sizeof msg);
+        if (size) {
+            questions++;
+            struct pbuf *reply = pbuf_alloc(PBUF_TRANSPORT, size, PBUF_RAM);
+            if (reply) {
+                if (pbuf_take(reply, msg, size) == ERR_OK && udp_sendto(pcb, reply, src, port) == ERR_OK)
+                    answers++;
+                pbuf_free(reply);
+            }
+        }
+    }
+    pbuf_free(b);
+}
+#endif
 
 static packet *reserve(queue *q, unsigned generation)
 {
@@ -156,7 +183,15 @@ static bool activate(void)
 #ifdef CONFIG_CHIPCELL_ETHERNET
     if (!ip_napt_enable_netif(&lte, 1)) {
 #else
-    if (!page_start(&lte)) {
+    resolver = udp_new_ip_type(IPADDR_TYPE_V4);
+    if (resolver) {
+        udp_bind_netif(resolver, &lte);
+        udp_recv(resolver, local_query, NULL);
+    }
+    if (!resolver || udp_bind(resolver, &lte.ip_addr, 53) != ERR_OK || !page_start(&lte)) {
+        if (resolver)
+            udp_remove(resolver);
+        resolver = NULL;
 #endif
         netif_remove(&lte);
         return false;
@@ -172,6 +207,8 @@ static void deactivate(void)
 #ifdef CONFIG_CHIPCELL_ETHERNET
         ip_napt_enable_netif(&lte, 0);
 #else
+        udp_remove(resolver);
+        resolver = NULL;
         page_stop();
 #endif
         netif_remove(&lte);
@@ -288,6 +325,9 @@ static void start(void *unused)
             }
         }
 #endif
+#ifndef CONFIG_CHIPCELL_ETHERNET
+        STORE(dns4, PP_HTONL(0xac100001));
+#endif
         initialized = true;
         pump(NULL);
     }
@@ -304,6 +344,7 @@ static void report(void *unused)
 #endif
     deactivate();
 #ifndef CONFIG_CHIPCELL_ETHERNET
+    printf("LOCAL_DNS queries=%u replies=%u\n", questions, answers);
     page_report();
 #endif
     initialized = false;
