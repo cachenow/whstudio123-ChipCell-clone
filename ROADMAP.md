@@ -10,6 +10,7 @@ The next milestone is a second person reproducing the phone demo from a clean ch
 - [x] Register a vivo S17t with a physical lab USIM and assign an IPv4 address.
 - [x] Serve a local page to that phone over LTE. In one 60-second test, 12 GET requests returned the expected body.
 - [x] [Display the page in the vivo browser](docs/figures/vivo-s17t-lte.png) with Wi-Fi off. Verify the LTE route and the board's HTTP counter in the same run.
+- [x] Display the local page and logo in Safari on an iPhone 16 over LTE and confirm the GET on the board.
 - [x] Forward phone traffic over Ethernet in an experimental build. Seven of eight 4 KiB transfers completed. One timed out.
 
 See [measurements and limitations](docs/results.md) for the conditions of each run.

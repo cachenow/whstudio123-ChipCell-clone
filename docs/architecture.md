@@ -121,7 +121,9 @@ After at least 400 ms without a valid uplink block, the IP profile alternates 80
 
 ## IPv4 on the single default bearer
 
-[The local page](../main/page.c) runs on the S31 in the lwIP thread, bound to LTE TCP port 80. It serves HTTP/1.0 and HTTP/1.1 GET and HEAD for the root path, then closes the connection. Up to three clients can send headers of at most 4,096 bytes with a timeout of about ten seconds. No cable, DNS or external assets are required. This mode offers neither HTTPS nor internet forwarding. After RF shutdown, check `HTTP get/head/bad/timeout` and verify delivery separately on the phone.
+[The local page](../main/page.c) runs on the S31 in the lwIP thread, bound to LTE TCP port 80. It serves HTTP/1.0 and HTTP/1.1 GET and HEAD for the root path, then closes the connection. Up to three clients can send headers of at most 4,096 bytes with a timeout of about ten seconds. No Ethernet cable or external DNS server is required. This mode offers neither HTTPS nor internet forwarding. After RF shutdown, check `HTTP get/head/bad/timeout` and verify delivery separately on the phone.
+
+At registration, the board advertises `172.16.0.1` as the DNS server in the default bearer’s protocol configuration options (PCO). A phone may check DNS settings when activating cellular data even if you open the page by IP address. The [local DNS responder](../main/local_dns.h) accepts queries from the test phone on LTE UDP port 53. It returns the board address for the A record of `chipcell.test`, refuses other names and never forwards queries. At shutdown, `LOCAL_DNS` counts valid questions and replies accepted by the network stack.
 
 When a TCP connection opens, [sequence number generation](../main/lwip_isn.c) uses the software implementation from the pinned SDK’s lwIP. This keeps the call independent of bank B, which the S31 ROM routine reads while the radio can take ownership of it.
 

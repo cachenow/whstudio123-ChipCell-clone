@@ -25,7 +25,7 @@ With Wi-Fi off and the Ethernet cable unplugged, the phone’s built-in browser 
 1. **A single-chip LTE base station.** One ESP32-S31 handles radio timing, baseband processing, subscriber authentication and IP traffic for a commercial phone. The demo needs no external SDR or separate core network. [Architecture](docs/architecture.md) · [Phone tests](docs/results.md)
 2. **Reverse engineering the ESP32-S31 TX RC filter.** We identified the register pair and mode bit that govern transmit bandwidth, then measured 17 settings in each of two modes. [Register map, analyzer traces and data](docs/esp32s31-rc-filter.md)
 
-The current local page includes the ChipCell logo in 660 bytes of HTML. The photo and phone measurements used the original text-only page. The demo provides no internet access. In a shielded [ten-minute run](docs/results.md), the phone received **59 of 60 pages**. One connection timed out.
+**An iPhone 16 also loaded the page.** Safari displayed the embedded ChipCell logo over LTE on Band 41 at 2500 MHz, 5 MHz TDD. The current page is 660 bytes of HTML and works locally without internet access. The photo and [ten-minute test](docs/results.md) used a vivo S17t with the original text-only page. It received **59 of 60 complete responses**. One connection timed out.
 
 [![One ESP32-S31 serves a phone over LTE. CPU1 handles radio timing, CPU0 processes the baseband and lwIP serves the page. The strip shows the ten TDD subframes.](docs/figures/architecture.svg)](docs/figures/architecture.svg)
 

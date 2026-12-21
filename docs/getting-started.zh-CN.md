@@ -59,7 +59,9 @@ python -m serial.tools.miniterm /dev/ttyACM0 115200
 
 手机注册成功后会获得 `172.16.0.2`。关闭 Wi-Fi，保持蜂窝数据开启，在浏览器输入完整的 `http://172.16.0.1/`。如果系统提示网络无法访问互联网，请保持连接。
 
-[本地网页](../main/page.c) 由 S31 的 lwIP 线程在 LTE 接口的 TCP 80 端口直接应答。仅支持根路径的 HTTP/1.0 和 HTTP/1.1 GET、HEAD。无外部资源，单次响应后关闭连接。最多同时接收三个请求头，每个上限 4096 字节，约 10 秒超时。无需网线、DNS 或外部服务器，不提供 HTTPS 或互联网转发。停发后查看 `HTTP get/head/bad/timeout`，手机实际收到的内容需在手机核验。
+[本地网页](../main/page.c) 由 S31 的 lwIP 线程在 LTE 接口的 TCP 80 端口直接应答。仅支持根路径的 HTTP/1.0 和 HTTP/1.1 GET、HEAD。无外部资源，单次响应后关闭连接。最多同时接收三个请求头，每个上限 4096 字节，约 10 秒超时。无需网线或外部 DNS 服务器，不提供 HTTPS 或互联网转发。停发后查看 `HTTP get/head/bad/timeout`，手机实际收到的内容需在手机核验。
+
+手机注册时，板子通过默认承载的协议配置选项（PCO）下发本地 DNS 地址 `172.16.0.1`。直接输入网页 IP 无需解析域名，但手机在启用蜂窝数据时也可能检查 DNS 配置。
 
 ### 可选以太网转发
 
@@ -79,7 +81,7 @@ python -m serial.tools.miniterm /dev/ttyACM0 115200
 | `EPS vectors=0` | 核对测试卡配置、NVS 和序列号。不要用旧镜像覆盖计数器 |
 | `registered=0` | 依次查看 `PRACH`、`RAR`、`MSG3` 和 `EPS_REPORT` |
 | `PRACH_TIMING` | `waits` 为等待次数，`max_cycles` 为最长等待。若跳过采集，`busy` 表示到截止时缓冲仍被占用，`late` 表示已空闲但准备时间不足。 |
-| iPhone 提示“未能激活蜂窝数据网” | 核对测试卡及 APN。`bearer_ready` 只表示板端就绪，手机可能仍无法使用蜂窝数据。分别查看 `ue_reply` 和 `ipv4_up`，见 [iPhone 实测](results.zh-CN.md) |
+| iPhone 提示“未能激活蜂窝数据网” | 确认测试卡用于蜂窝数据，APN 为 `babylte`。旧版本请升级到下发本地 DNS 的固件，再开关飞行模式重新注册。检查 `bearer_ready` 之后是否出现 `ipv4_up`，见 [iPhone 实测](results.zh-CN.md) |
 | 已有 `bearer_ready` 但未见 `http_syn` | 确认使用本地网页模式，选测试卡上网并关闭 Wi-Fi。若看到 `port_443`，手动输入完整的 `http://172.16.0.1/`。再核对 APN |
 | 看到 `http_syn` 后没有 `http_connected` | 80 端口已收到连接请求，握手尚未完成。检查无线链路与承载恢复次数 |
 | 看到 `http_connected` 后没有 `http_get` | 查看浏览器是否请求根路径，检查 `HTTP` 的 `bad` 和 `timeout`。这些日志只报告每种事件首次发生的时刻 |

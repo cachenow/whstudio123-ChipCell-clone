@@ -6,9 +6,18 @@ A complete response on the handset demonstrates end-to-end delivery. A playback 
 
 ## iPhone 16 and the local page
 
-In a shielded five-minute run of `0142677` on B41 at 2500 MHz, the iPhone 16 authenticated and accepted the default bearer about 82 seconds after broadcast started. The phone showed LTE and reported that cellular data could not be activated with APN `babylte`. Playback completed 60,000/60,000 half-frames. No complete uplink IPv4 packet reached the gateway and no HTTP request arrived. The cause remains open.
+**Safari on an iPhone 16 displayed the local page and ChipCell logo over LTE.** We used a shielded setup on Band 41 at 2500 MHz, 5 MHz TDD, with APN `babylte`. The URL stayed the same throughout, `http://172.16.0.1/`.
 
-The phone measurements below used the original 166-byte HTML. The current page embeds an SVG logo and sends 660 bytes of plain HTML, 769 bytes including HTTP headers. A host lwIP loopback test verified all 54 two-part splits of a 55-byte request against this new response. Handset delivery of this version remains unverified.
+| Run | Observations |
+| --- | --- |
+| Earlier build `0142677` | The phone accepted the default bearer after about 82 s and showed LTE, then reported that cellular data could not be activated. Playback completed all 60,000 half-frames. No complete uplink IPv4 packet reached the gateway. |
+| No DNS advertised, 150 s diagnostic | The phone requested IPv4 DNS. The gateway received 15 ICMP echo replies and no HTTP request. |
+| Local DNS advertised, 150 s diagnostic | Playback completed all 30,000 half-frames. The board answered 11 of 11 DNS queries and received a GET at 29.2 s. The phone displayed the page and logo. |
+| Default build `b5b46d2`, probes off | The phone registered at 7.6 s. The board saw uplink IPv4 at 7.8 s, a TCP connection at 13.6 s and a GET at 14.0 s. |
+
+The board polls events every 200 ms. Times start at `event=on_air` and include time waiting for user input. Both diagnostic runs used ICMP probes. The results support advertising DNS in the default bearer PCO. Each boot recalibrates the radio, so the tests cannot isolate DNS as the only factor.
+
+The current page embeds an SVG logo in 660 bytes of plain HTML, 769 bytes including HTTP headers. A host lwIP loopback test verified the exact response for all 54 two-part splits of a 55-byte request. The vivo tests below used the original 166-byte page.
 
 ## Investigating the resets and uplink stalls
 

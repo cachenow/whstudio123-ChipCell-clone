@@ -59,7 +59,9 @@ The [serial progress table](../README.md) follows one boot. Warmup lasts 10.24 s
 
 Wait for the phone to register with address `172.16.0.2`. Turn off Wi-Fi, leave cellular data enabled and enter `http://172.16.0.1/` including the scheme. Stay connected if the phone reports no internet access.
 
-[The page](../main/page.c) runs on the S31 in the lwIP thread, bound to LTE TCP port 80. It serves HTTP/1.0 and HTTP/1.1 GET and HEAD for the root path, then closes the connection. Up to three clients can send headers of at most 4,096 bytes with a timeout of about ten seconds. No cable, DNS or external assets are required. HTTPS and internet forwarding are unavailable. After RF shutdown, check `HTTP get/head/bad/timeout` and verify delivery separately on the phone.
+[The page](../main/page.c) runs on the S31 in the lwIP thread, bound to LTE TCP port 80. It serves HTTP/1.0 and HTTP/1.1 GET and HEAD for the root path, then closes the connection. Up to three clients can send headers of at most 4,096 bytes with a timeout of about ten seconds. No Ethernet cable or external DNS server is required. HTTPS and internet forwarding are unavailable. After RF shutdown, check `HTTP get/head/bad/timeout` and verify delivery separately on the phone.
+
+At registration, the board advertises `172.16.0.1` as the DNS server in the default bearer’s protocol configuration options (PCO). A phone may check DNS settings when activating cellular data even if you open the page by IP address.
 
 ### Optional Ethernet forwarding
 
@@ -79,7 +81,7 @@ Look at the last stage in the [serial guide](../README.md). A `scan_failed` line
 | `EPS vectors=0` | Test profile, NVS and next sequence number. Never restore an obsolete counter |
 | `registered=0` | Follow `PRACH`, `RAR`, `MSG3` and `EPS_REPORT` in order |
 | `PRACH_TIMING` | `waits` counts waits and `max_cycles` gives the longest one. For skipped captures, `busy` means the buffer was still owned at the cutoff and `late` means setup time ran out with the buffer free. |
-| iPhone reports “Could not activate cellular data network” | Check the test line and APN. The board can report `bearer_ready` before the phone has a usable data path. Check for `ue_reply` and `ipv4_up` separately. See the [iPhone test](results.md) |
+| iPhone reports “Could not activate cellular data network” | Select the test line for data and check APN `babylte`. Upgrade older builds to one that advertises local DNS, then toggle airplane mode to register again. Look for `ipv4_up` after `bearer_ready`. See the [iPhone test](results.md) |
 | `bearer_ready` but no `http_syn` | Verify local page mode, select the test SIM for data and turn off Wi-Fi. If `port_443` appears, enter the full `http://172.16.0.1/` URL. Check the APN |
 | `http_syn` without `http_connected` | The connection attempt reached port 80 but the handshake has yet to complete. Check the radio link and bearer restorations |
 | `http_connected` without `http_get` | Check the root path and the HTTP error and timeout counters. Each event is printed only on its first occurrence |

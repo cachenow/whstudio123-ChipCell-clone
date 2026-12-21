@@ -10,6 +10,7 @@
 - [x] vivo S17t 使用实体实验 USIM 完成注册并取得 IPv4 地址。
 - [x] 通过 LTE 向该手机提供本地网页。一次 60 秒测试中，12 个 GET 请求均收到预期正文。
 - [x] 关闭 Wi-Fi，用 [vivo 浏览器显示网页](docs/figures/vivo-s17t-lte.png)，同轮核对 LTE 路由与板端 HTTP 计数。
+- [x] 用 iPhone 16 的 Safari 通过 LTE 显示带 ChipCell 标志的本地网页，并在板端确认 GET。
 - [x] 实验版通过以太网转发手机流量。8 次 4 KiB 传输中 7 次完成，1 次超时。
 
 各轮实验的条件见[实测结果与限制](docs/results.zh-CN.md)。

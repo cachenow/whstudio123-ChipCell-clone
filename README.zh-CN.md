@@ -25,7 +25,7 @@
 1. **让商用手机接入单芯片 LTE 基站。** 一颗 ESP32-S31 独立完成射频收发、基带处理、用户鉴权和 IP 通信，无需外置 SDR 或独立核心网。[系统架构](docs/architecture.zh-CN.md) · [真机实测](docs/results.zh-CN.md)
 2. **逆向解析 ESP32-S31 发射侧 RC 滤波器。** 我们定位了控制发射带宽的一对寄存器和一个模式位，在宽、窄两种模式下各实测了 17 档配置。[寄存器配置、频谱仪原图与实测数据](docs/esp32s31-rc-filter.zh-CN.md)
 
-当前网页把 ChipCell 标志嵌在 660 字节的 HTML 里。照片和手机测试使用早期纯文字版。默认只提供本地网页，不提供互联网接入。一次[屏蔽环境下的 10 分钟测试](docs/results.zh-CN.md)中，手机收到 **59/60 份完整网页**，另一次连接超时。
+**iPhone 16 也已通过实测。** 在 B41、2500 MHz、5 MHz TDD 下，Safari 通过 LTE 显示了内嵌 ChipCell 标志的新版网页（正文 660 字节）。默认模式仅提供本地网页。上图和 [10 分钟连续测试](docs/results.zh-CN.md)均使用 vivo S17t 和早期纯文字版，60 次请求中 **59 次收到完整网页**，1 次超时。
 
 [![手机通过 LTE 访问同一颗 ESP32-S31 上的网页。CPU1 控制射频时序，CPU0 处理基带，lwIP 提供网页。底部为十个 TDD 子帧。](docs/figures/architecture.zh-CN.svg)](docs/figures/architecture.zh-CN.svg)
 

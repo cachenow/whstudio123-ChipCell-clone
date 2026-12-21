@@ -15,6 +15,7 @@ For a first run, keep **2500 MHz** and change only the page heading. Start with 
 | Cell center | [radio/rf_channel.h](../radio/rf_channel.h) · `RF_CARRIER_MHZ` | Whole MHz at build time. Read the example below. |
 | TX filter | [RC filter measurements](esp32s31-rc-filter.md) | Check the mode before selecting the code for registers 12 and 13. |
 | Reference signal | [main/cal_radio.c](../main/cal_radio.c) and [main/startup.h](../main/startup.h) | The receiver searches 2330.0 and 2624.6 MHz. Startup checks the saved reference too. These are calibration inputs. |
+| Local DNS | [Name and A record](../main/local_dns.h) · [gateway](../main/gateway.c) | The bearer advertises the board address. Keep the DNS answer, UE source check and bearer settings in sync when changing IPs. |
 | APN or IP | [main/eps.c](../main/eps.c) · `send_nas`, [gateway](../main/gateway.c), [bearer](../main/bearer.c), [IP filter](../main/ip_filter.h) | The APN `babylte` and UE address `172.16.0.2` are encoded in the default bearer message. Changing lengths affects its binary encoding. Keep addressing and filtering consistent. |
 | Band, PLMN, PCI, channel width or TDD pattern | [Waveform tables](../main/waveform/) and [firmware architecture](architecture.md) | The shipped tables and access timing implement one cell. A new profile requires regenerating and verifying the affected waveforms, signaling and timing. The offline generators are separate. |
 
