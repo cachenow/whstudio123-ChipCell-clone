@@ -20,7 +20,17 @@ We flashed the N16R16 package from `3b66c11` with the [documented command](getti
 
 **Results varied across starts.** In the preceding browser run the phone registered, but the page failed to load. The board reported five HTTP timeouts and no completed GET request headers. A separate command-line repeat returned the expected body for 2/8 ordinary GETs and 0/4 split GETs. The last split requests ran into the end of the broadcast window. In a power-on run the phone received one complete page, then lost service about ten seconds after the first connected sample. JTAG later reported reset cause 26. The successful screenshot demonstrates one page load.
 
-## Ten-minute continuity check · failed
+After restoring the 60-second image, 5/8 ordinary GETs returned the exact response (557 ms median among successes). The first two split GETs succeeded. The next check spanned shutdown and the last started after RF was off, so neither is counted. The board played all 12,000 half-frames but skipped one PRACH receive window and reported `state=tx_failed rf=off`. [The receive check](../main/prach_radio.h) skips when the worker is busy or less than 150 µs remain. The counter cannot distinguish those causes.
+
+## Ten-minute continuity checks · failed
+
+### Repeat with the release configuration
+
+We rebuilt `3b66c11` with only `CONFIG_CHIPCELL_LAB_SECONDS` changed from 60 to 600. The board applied +9,200 Hz from a fresh reference. From the first `on_air` report, 46 consecutive phone samples from 5.431 to 50.412 s showed a connected LTE bearer, spanning **44.981 s**. The phone reported no service at 51.400 s.
+
+All five requests started before service loss (7, 17, 27, 37 and 47 s) timed out. The board never reported `event=http_get`. Three further checks after service loss also timed out. JTAG repeatedly reported reset cause 26. We stopped the test early without a final playback report. The faulting instruction is unknown.
+
+### Earlier run
 
 Firmware `27a01b4`, ESP32-S31 N16R16, 320 MHz, B41 at 2500 MHz, 5 MHz, vivo S17t with a physical test USIM. The phone was locked, LTE only, in the shielded setup. Wi-Fi and Ethernet were off. UL diagnostics and holdover were enabled. A fresh measurement at 2330 MHz gave a +11,800 Hz correction. **The phone was monitored for 600 seconds. The board did not confirm playback completion.**
 

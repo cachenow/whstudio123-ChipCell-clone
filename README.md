@@ -8,14 +8,15 @@
 
 **We fit it on a single ESP32-S31.** The same chip transmits the LTE signal, authenticates the test SIM and serves the page.
 
-The screenshot shows a vivo S17t displaying the [166-byte page](docs/results.md) at `http://172.16.0.1/` over 4G. Wi-Fi on the phone and Ethernet on the board were both off.
+**vivo S17t · LTE Band 41 · 2500 MHz · 5 MHz TDD**<br>
+The [original screenshot](docs/figures/vivo-s17t-lte.png) shows the phone's built-in browser displaying the [166-byte page](docs/results.md) at `http://172.16.0.1/`. Wi-Fi on the phone and Ethernet on the board were both off.
 
 ## Key contributions
 
 1. **A single-chip LTE base station.** One ESP32-S31 handles radio timing, baseband processing, subscriber authentication and IP traffic for a commercial phone. The demo needs no external SDR or separate core network. [Architecture](docs/architecture.md) · [Phone tests](docs/results.md)
 2. **Reverse engineering the ESP32-S31 TX RC filter.** We identified the register pair and mode bit that govern transmit bandwidth, then measured 17 settings in each of two modes. [Register map, analyzer traces and data](docs/esp32s31-rc-filter.md)
 
-The demo serves one phone and a local page. A “no internet” warning is expected. In a [longer test](docs/results.md), the phone lost service after about four minutes.
+The demo serves one phone and a local page. A “no internet” warning is expected. **Connectivity is intermittent.** The phone lost service in both [ten-minute tests](docs/results.md).
 
 [Get started](docs/getting-started.md) · [Set up a test SIM](docs/usim.md) · [Change settings](docs/settings.md) · [Results](docs/results.md) · [Roadmap](ROADMAP.md)
 
@@ -76,11 +77,12 @@ One vivo S17t in a shielded setup, **ESP32-S31 at 320 MHz · Band 41 · 2500 MHz
 
 | Test | Measurement | Result |
 | --- | --- | --- |
-| Local page · 60 s | Protected registration and HTTP | One attach. **8/8** ordinary GETs and **4/4** split requests returned the exact 166-byte body. |
+| Browser · 60 s | Built-in vivo browser | The page rendered in one run. A preceding run timed out after registration. |
+| Earlier local page test · 60 s | Protected registration and HTTP | One attach. **8/8** ordinary GETs and **4/4** split requests returned the exact 166-byte body. |
 | Same run | Ordinary GET latency | **357 ms** median, 336–422 ms including TCP setup and ADB. |
 | Same run | Uplink data CRC on first transmission | **96.5%** passed (2,286/2,368), excluding retries. |
 | Same run | Board timing | **12,000/12,000** half-frames played. Maximum measured delay to the PLAY register write was **0.42 µs**. |
-| Continuity · 10 min | Phone registration and data | **Failed.** About **235 s** in service. The first 23 page checks passed, then service was lost without recovery. |
+| Continuity · 10 min target | Phone registration and data | **Failed.** The earlier build stayed in service for about **235 s** and returned 23 pages. The repeat stayed in service for about **45 s** and returned none. |
 | Ethernet forwarding · 2 × 60 s | 4 KiB downloads from a wired PC | **7/8** verified. Median successful time **1.936 s**. Goodput across all eight requests was **489 B/s** including the timeout. |
 
 [Methods, reproduction steps and failure timeline](docs/results.md) · [Roadmap](ROADMAP.md)
