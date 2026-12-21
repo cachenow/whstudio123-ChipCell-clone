@@ -549,6 +549,7 @@ static bool ra_finish(bool rf)
     CELL_DETAIL("DATA_UL first_crc=%u first_seen=%u\n", ra.first_crc, ra.first_seen);
     CELL_DETAIL("UL_CHAIN grants=%u commit_max_cycles=%u\n", ra.chained, ra.chain_max);
     CELL_DETAIL("RX_TRACK peak_hz=%u final_hz=%d\n", ra.rx_peak, ra.rx_trim);
+    CELL_DETAIL("RX_PHASE outside_1khz=%u crc=%u\n", ra.rx_turns, ra.rx_turn_crc);
     CELL_DETAIL("DRB up=%u down=%u tx_blocks=%u deferred=%u bytes_up=%u bytes_down=%u gaps=%u dup=%u invalid=%u drops=%u\n",
            drb_stats.up, drb_stats.down, ra.data_played, ra.data_deferred, drb_stats.bytes_up,
            drb_stats.bytes_down, drb_stats.gaps, drb_stats.duplicates, drb_stats.invalid, drb_stats.dropped);

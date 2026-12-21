@@ -276,9 +276,32 @@ static inline void idft6(const iq *x, int stride, iq *out, int step)
     }
 }
 
+// DMRS spacing is 0.5 ms. A residual just beyond +/-1 kHz wraps
+// by one turn. Check the nearest alternate phase slope after de-spreading.
+// Symbols adjacent to a pilot differ by +/-2*pi/7 under that hypothesis.
+// At equal energy, QPSK maximizes |I*Q|. Require a clear improvement.
+static int HOT phase_turn(int residual)
+{
+    if (!rehearsing && residual > -400 && residual < 400)
+        return 0;
+    int dir = residual < 0 ? 1 : -1;
+    float base = 0, other = 0;
+    for (int pilot = 3; pilot <= 10; pilot += 7)
+        for (int side = -1; side <= 1; side += 2) {
+            iq rot = {.623489802f, -.781831482f * (dir * side)};
+            for (int k = 0; k < 36; k++) {
+                iq a = W.grid[pilot + side][k], b = mul(a, rot);
+                base += fabsf(a.r * a.i);
+                other += fabsf(b.r * b.i);
+            }
+        }
+    // Budget for the longer path in the RF-off timing rehearsal.
+    return (rehearsing || other > 1.15f * base) ? dir : 0;
+}
+
 // 36-point inverse DFT split into 6 x 6. Normalisation is folded into
 // soft combining. The last UL symbol is an erasure in this short capture.
-static void HOT combine(int8_t *llr, const int16_t *map, unsigned count)
+static void HOT combine(int8_t *llr, const int16_t *map, unsigned count, int16_t *residual)
 {
     memset(W.llr, 0, count * sizeof(float));
     int bit = 0;
@@ -294,8 +317,25 @@ static void HOT combine(int8_t *llr, const int16_t *map, unsigned count)
                     row[a] = mul(row[a], scale(table(idft, a * b), 1.f / 16384));
             idft6(row, 1, W.grid[l] + b, 6);
         }
+    }
+    int turn = phase_turn(*residual);
+    *residual += turn * 2000;
+    // One common rotation per symbol. The two slots share the same
+    // seven phases. No second FFT, decoder pass or extra IQ buffer.
+    static const iq correction[7] = {
+        {-.900968868f, .433883739f}, {-.222520934f, .974927912f}, {.623489802f, .781831482f},
+        {1, 0},
+        {.623489802f, -.781831482f}, {-.222520934f, -.974927912f}, {-.900968868f, -.433883739f},
+    };
+    for (int l = 0; l < MSG3_SYMBOLS; l++) {
+        if (l == 3 || l == 10)
+            continue;
+        iq rot = correction[l % 7];
+        rot.i *= turn;
         for (int j = 0; j < 36; j++) {
             iq sum = W.grid[l][j];
+            if (turn)
+                sum = mul(sum, rot);
             int i = map[bit++], q = map[bit++];
             W.llr[(i > 0 ? i : -i) - 1] += i > 0 ? sum.r : -sum.r;
             W.llr[(q > 0 ? q : -q) - 1] += q > 0 ? sum.i : -sum.i;
@@ -331,7 +371,7 @@ msg3_result HOT pusch_receive(const msg3_window *window, int hz, unsigned rv, in
         return result;
     int8_t llr[252];
     uint8_t bits[80];
-    combine(llr, soft_map, 252);
+    combine(llr, soft_map, 252, &result.residual_hz);
     // One PID, NDI toggles only for a new transport block. Rate matching
     // changes on retransmission, so add soft bits in decoder order.
     if (history) {
@@ -368,7 +408,7 @@ msg3_result HOT data_receive(const msg3_window *window, int hz, unsigned rv, int
     }
     int8_t llr[708];
     uint8_t bits[232];
-    combine(llr, data_map, 708);
+    combine(llr, data_map, 708, &result.residual_hz);
     if (!rv)
         memcpy(history, llr, 708);
     else

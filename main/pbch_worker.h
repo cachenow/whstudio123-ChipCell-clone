@@ -70,7 +70,7 @@ typedef struct {
     int rx_trim, rx_applied;
     int rx_candidate;
     unsigned rx_candidate_half;
-    unsigned rx_last, rx_peak;
+    unsigned rx_last, rx_peak, rx_turns, rx_turn_crc;
 #endif
     unsigned dl_due, refresh, advances, direct;
     unsigned gaps, duplicates, invalid, overflow;
@@ -161,6 +161,10 @@ static void process_ul(unsigned half)
         first_ul m;
         bool more = r.crc_ok && parse_block(r.mac, 26, &m) && drb_receive(&m, r.mac, 26);
         __atomic_store_n(&ra.feedback, (half << 3) | (more ? 2u : 0u) | r.crc_ok, __ATOMIC_RELEASE);
+        if (abs(r.residual_hz) > 1000) {
+            ra.rx_turns++;
+            ra.rx_turn_crc += r.crc_ok;
+        }
         if (r.crc_ok && r.pilot_score >= 500) {
             int error = r.residual_hz;
             // Keep the original reference for diagnostics. Bound the
