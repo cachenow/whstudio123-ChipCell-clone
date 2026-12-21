@@ -28,6 +28,7 @@ enum {
     COUNT = RESIDENT + 1 + sizeof(cold) / (2 * PAGE),
     A_CACHE = A_WORDS / PAGE - LEAD,
     B_CACHE = B_WORDS / PAGE - B_START,
+    SI_PREFIX = 84,
     FIRST = 8000,
     END = FIRST + 4575
 };
@@ -110,6 +111,11 @@ static void cache_pages(void)
 }
 #endif
 
+bool playback_cached(const playback *p)
+{
+    return p->cached == COUNT - 1;
+}
+
 bool preload(playback *p, uint32_t *a, uint32_t *b)
 {
     *p = (playback){.a = a, .b = b};
@@ -152,6 +158,14 @@ bool preload(playback *p, uint32_t *a, uint32_t *b)
         lookup[id] = dst;
         p->cached++;
     }
+#if defined(CONFIG_SPIRAM) && defined(CONFIG_CHIPCELL_IP)
+    // Bank B belongs to the ADC during the deferred copy. Reject a
+    // waveform with any resident-page reference in that prefix.
+    p->can_overlap = playback_cached(p);
+    for (unsigned j = 0; j < SI_PREFIX; j++)
+        if (schedule[j] && schedule[j] <= RESIDENT)
+            p->can_overlap = false;
+#endif
     return true;
 }
 
@@ -250,6 +264,24 @@ void HOT overlay(playback *p)
 #endif
         p->a[j] = pack(i, q);
     }
+}
+
+// At the 80 ms wrap there is no delta reuse. Restore the trailing
+// pages (including all control changes) while both banks are free.
+void begin_si(playback *p)
+{
+    fill(p->a + SI_PREFIX * PAGE, schedule + SI_PREFIX, LEAD - SI_PREFIX, NULL, false);
+    p->dirty_grant = p->dirty_phich = false;
+    p->lead_pending = true;
+}
+
+// Only PSRAM -> A while the radio captures into B. PBCH straddles
+// the split, so add it exactly once after both ranges are complete.
+void HOT finish_si(playback *p)
+{
+    fill(p->a, schedule, SI_PREFIX, NULL, false);
+    overlay(p);
+    p->lead_pending = false;
 }
 
 void stage_base(playback *p, unsigned half)
@@ -474,29 +506,41 @@ bool HOT rar_mix(uint32_t *dst, const int8_t *base, const int16_t (*symbols)[2],
 {
     if (!write_control(dst, base, 64000, deadline))
         return false;
-    // Linear interpolation of the central 36 or 60 of 128 bins. Q4 x 25
-    // maps to IQ10 with a rounded reciprocal of 400 in Q20.
+    // The 25:3 interpolator repeats after exactly 25 output samples.
+    // Hold each input pair in registers. Advance the weighted sum by
+    // three times the slope per output, rounding only at the final Q20
+    // conversion. The cell uses 36 or 96 active bins at 1.92 Msps.
+    unsigned j = CONTROL_SAMPLES;
     int frac = 1;
-    for (unsigned j = CONTROL_SAMPLES; j < RAR_POINTS; j++) {
-        if (!(j % PAGE) && mix_expired(deadline))
-            return false;
-        int i = (((25 - frac) * symbols[0][0] + frac * symbols[1][0]) * 2621 + 524288) >> 20;
-        int q = (((25 - frac) * symbols[0][1] + frac * symbols[1][1]) * 2621 + 524288) >> 20;
-        frac += 3;
-        if (frac >= 25) {
-            frac -= 25;
-            symbols++;
+    unsigned check = j;
+    while (j < RAR_POINTS) {
+        if (j >= check) {
+            if (mix_expired(deadline))
+                return false;
+            check += PAGE - 8;
         }
-        if (j < TAIL * PAGE) {
-            uint32_t v = dst[j];
-            i += (int)((v ^ 512) & 1023) - 512;
-            q += (int)(((v >> 10) ^ 512) & 1023) - 512;
-        }
+        int i0 = symbols[0][0], q0 = symbols[0][1];
+        int di = symbols[1][0] - i0, dq = symbols[1][1] - q0;
+        int wi = 25 * i0 + frac * di, wq = 25 * q0 + frac * dq;
+        unsigned n = frac ? 8 : 9;
+        if (n > RAR_POINTS - j)
+            n = RAR_POINTS - j;
+        frac = frac ? frac - 1 : 2;
+        symbols++;
+        for (; n; n--, j++, wi += 3 * di, wq += 3 * dq) {
+            int i = (wi * 2621 + 524288) >> 20;
+            int q = (wq * 2621 + 524288) >> 20;
+            if (j < TAIL * PAGE) {
+                uint32_t v = dst[j];
+                i += (int)((v ^ 512) & 1023) - 512;
+                q += (int)(((v >> 10) ^ 512) & 1023) - 512;
+            }
 #ifndef ESP_PLATFORM
-        if (i > 511 || i < -512 || q > 511 || q < -512)
-            __builtin_trap();
+            if (i > 511 || i < -512 || q > 511 || q < -512)
+                __builtin_trap();
 #endif
-        dst[j] = pack(i, q);
+            dst[j] = pack(i, q);
+        }
     }
     return true;
 }

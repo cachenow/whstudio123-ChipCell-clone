@@ -201,7 +201,12 @@ bool drb_fragment(uint8_t mac[DRB_TB])
     memset(mac, 0, DRB_TB);
     if (staged < DRB_PAYLOAD - 2) {
         mac[j++] = 32 | DRB_LCID;
-        mac[j++] = staged + 2;
+        // A padding subheader follows this SDU. LTE MAC needs the
+        // long F/L form from 128 bytes, including the RLC header.
+        unsigned length = staged + 2;
+        if (length >= 128)
+            mac[j++] = 0x80 | (length >> 8);
+        mac[j++] = (uint8_t)length;
         mac[j++] = 31;
     } else {
         while (j < DRB_PAYLOAD - staged)

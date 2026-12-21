@@ -53,7 +53,7 @@ python -m esptool --chip esp32s31 --port /dev/ttyACM0 --no-stub write-flash @fla
 python -m serial.tools.miniterm /dev/ttyACM0 115200
 ```
 
-[串口进度表](../README.zh-CN.md)列出整个流程。预热 10.24 秒，两个参考频点共用 8 秒搜索预算。校频成功后自动软重启一次，应用补偿并开始空闲计时。`timer=idle` 时，注册、承载恢复或有效上行回应都会重新计时 5 分钟。**手机持续回应时可能一直发射，开箱前先断电。** 默认未取得稳定参考就不发射。完成第一个广播半帧后提示 `event=on_air`。后续阶段首次到达时各提示一次，停发后汇总。两次事件之间串口安静是正常的。
+[串口进度表](../README.zh-CN.md)列出整个流程。预热 10.24 秒，两个参考频点共用 8 秒搜索预算。取得本次校频结果或读到有效缓存后自动软重启一次，应用补偿并开始空闲计时。`timer=idle` 时，注册、承载恢复或有效上行回应都会重新计时 5 分钟。**手机持续回应时可能一直发射，开箱前先断电。** 有有效缓存时，两路参考都未解出也可能发射。空板第一次需要实时参考。完成第一个广播半帧后提示 `event=on_air`。后续阶段首次到达时各提示一次，停发后汇总。两次事件之间串口安静是正常的。
 
 ### 打开网页
 
@@ -76,7 +76,7 @@ python -m serial.tools.miniterm /dev/ttyACM0 115200
 | `reason=no_mib`、`short_window` 或 `unstable` | 未解出广播、一致观测不足或频偏不稳。检查参考信号通路 |
 | `no_reference_or_reset` | 意外复位或校频记录无效。保持隔离，排查复位原因 |
 | `tx_failed` | 查看最后的 `PLAY` 原因和已完成的半帧数 |
-| `no_reference` | 参考通路、频点、普通 CP 与 MIB 译码，详见[校频原理](architecture.zh-CN.md) |
+| `no_reference` | 检查参考通路、频点、普通 CP 与 MIB 译码。`CAL_CACHE unavailable=1` 表示当前载频没有可用校频记录。详见[校频原理](architecture.zh-CN.md) |
 | `warmup_failed` 或 `timing_failed` | 最后一条 `PLAY` 的 `reason`、320 MHz 双核配置与 PSRAM |
 | `EPS vectors=0` | 核对测试卡配置、NVS 和序列号。不要用旧镜像覆盖计数器 |
 | `registered=0` | 依次查看 `PRACH`、`RAR`、`MSG3` 和 `EPS_REPORT` |

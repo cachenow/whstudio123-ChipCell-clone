@@ -9,6 +9,8 @@ For a first run, keep **2500 MHz** and change only the page heading. Start with 
 | I want to change… | Where | What else matters |
 | --- | --- | --- |
 | Run time, TX, rehearsal, holdover or Ethernet | `idf.py --preview menuconfig` → **ChipCell** · [options](../main/Kconfig.projbuild) | Save and rebuild. [Defaults](../sdkconfig.defaults) initialize a new configuration. Check the local `sdkconfig` when reusing a build. |
+| Saved calibration | `CONFIG_CHIPCELL_HOLDOVER` | Enabled for new shielded builds. Check older sdkconfig files. [How fallback works](architecture.md) |
+| Uplink IQ pipeline | `CONFIG_CHIPCELL_IQ_PIPE` | On for local HTTP. Uses BitScrambler and an AXI GDMA pair, borrowing idle decoder memory. Turn off for CPU-only extraction. Disabled with Ethernet. [Timing and tradeoffs](performance.md) |
 | Serial details | `CONFIG_CHIPCELL_VERBOSE` | Off by default. Enable for individual MIBs, RF register settings and full timing counters. Keep `CONFIG_CHIPCELL_UL_TRACE` off unless debugging the uplink. |
 | Page text | [main/page.c](../main/page.c) · `BODY` | Try replacing `Welcome to ChipCell.` with `Welcome to MyLabLTE.` Both have the same byte count. For a different size, update `Content-Length` and the size assertion to the new byte length of the entire HTML body. |
 | Subscriber | [Test USIM](usim.md) → [S31 NVS](subscriber.md) | Keep credentials out of source. An app-only update preserves the subscriber counter. |
@@ -25,7 +27,7 @@ If you kept an older `sdkconfig`, select 300 seconds in the menu and rebuild. Se
 
 ## Example · move the center by 1 MHz within B41
 
-**2500 MHz is the only demonstrated center.** The following 2501 MHz example is a build check. RF performance, discovery and registration at this setting are unverified. Use only an authorized, isolated test setup with room for the entire channel. Keep the board unplugged during preparation and leave holdover off.
+**2500 MHz is the only demonstrated center.** The following 2501 MHz example is a build check. RF performance, discovery and registration at this setting are unverified. Use only an authorized, isolated test setup with room for the entire channel. Keep the board unplugged during preparation and disable holdover.
 
 1. In [radio/rf_channel.h](../radio/rf_channel.h) change just this line.
 

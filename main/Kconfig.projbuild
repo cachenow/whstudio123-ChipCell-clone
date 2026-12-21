@@ -26,12 +26,12 @@ menu "ChipCell"
     config CHIPCELL_HOLDOVER
         bool "Allow saved frequency correction on reference timeout (isolated lab)"
         depends on CHIPCELL_SHIELDED_TX
-        default n
+        default y
         help
-            Save the last verified reference in a separate NVS namespace.
-            Allow three consecutive timed runs without a decodable reference.
-            A reset may start RF even with the reference cable disconnected.
-            Disable after changing the crystal or moving the board.
+            On a failed search use the last verified calibration for this
+            carrier in NVS. A reset can start RF without a live reference.
+            After changing the oscillator or moving the board, require a
+            new reference before relying on the stored correction.
 
     config CHIPCELL_LONG_REHEARSAL
         bool "Run the full 60-second timing rehearsal before RX calibration"
@@ -46,12 +46,13 @@ menu "ChipCell"
         default 300
 
     config CHIPCELL_PRACH
-        bool "Listen for LTE random access preambles in odd radio frames"
+        bool "Listen for LTE random access preambles"
         default y if CHIPCELL_SHIELDED_TX
         default n
         help
             Rehearse ADC timing, bank restoration and correlation in dry
-            runs. In a shielded broadcast, also capture SF3 every 20 ms.
+            runs. Monitor-only mode samples SF3 every 20 ms. With responses
+            enabled, a full waveform cache also allows even-frame access.
             The separate response option is required to answer a preamble.
 
     config CHIPCELL_RAR
@@ -67,6 +68,15 @@ menu "ChipCell"
             connection request. Schedule 56-bit uplink blocks, combine
             retransmissions and reassemble one initial SRB1 message.
             EPS requires a provisioned test subscriber in NVS.
+
+    config CHIPCELL_IQ_PIPE
+        bool "Overlap BitScrambler IQ unpacking with CPU1 decimation"
+        depends on CHIPCELL_RAR && !CHIPCELL_ETHERNET
+        default y
+        help
+            Use a pair of AXI GDMA channels and 6,432 extra bytes of
+            internal scratch. A boot comparison checks all ADC offsets. Fall back
+            to CPU-only reception if setup or the comparison fails.
 
     config CHIPCELL_UL_TRACE
         bool "Collect single-UE uplink timing and pilot diagnostics"

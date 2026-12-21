@@ -53,7 +53,7 @@ python -m esptool --chip esp32s31 --port /dev/ttyACM0 --no-stub write-flash @fla
 python -m serial.tools.miniterm /dev/ttyACM0 115200
 ```
 
-The [serial progress table](../README.md) follows one boot. Warmup lasts 10.24 seconds. The reference search shares eight seconds across both channels. A good result triggers one software restart, then the S31 applies the correction and starts the idle timer. With `timer=idle`, registration, service restoration and valid uplink replies each restart the five-minute timer. **A responsive phone can keep RF on indefinitely.** Disconnect power before opening the enclosure. Missing or unstable reference signals leave RF off by default. The first broadcast half-frame produces `event=on_air`. The console reports each subsequent milestone once, then summarizes the run after RF stops. A quiet console between events is normal.
+The [serial progress table](../README.md) follows one boot. Warmup lasts 10.24 seconds. The reference search shares eight seconds across both channels. A fresh or cached correction triggers one software restart, then the S31 applies the correction and starts the idle timer. With `timer=idle`, registration, service restoration and valid uplink replies each restart the five-minute timer. **A responsive phone can keep RF on indefinitely.** Disconnect power before opening the enclosure. With saved calibration, the board can transmit even if both reference searches fail. A blank board needs a live reference first. The first broadcast half-frame produces `event=on_air`. The console reports each subsequent milestone once, then summarizes the run after RF stops. A quiet console between events is normal.
 
 ### Open the page
 
@@ -76,7 +76,7 @@ Look at the last stage in the [serial guide](../README.md). A `scan_failed` line
 | `reason=no_mib`, `short_window` or `unstable` | No decoded broadcast, too few consistent frames or an unstable estimate. Check the reference feed |
 | `no_reference_or_reset` | Unexpected reset or invalid calibration handoff. Keep RF isolated and investigate the reset cause |
 | `tx_failed` | Check the last `PLAY` reason and completed half-frame count |
-| `no_reference` | Reference path, frequency, normal CP and MIB decode. See [calibration](architecture.md) |
+| `no_reference` | Check the reference path, frequency, normal CP and MIB decode. `CAL_CACHE unavailable=1` means no valid saved correction for this carrier. See [calibration](architecture.md) |
 | `warmup_failed` or `timing_failed` | Last `PLAY` reason, fixed dual-core 320 MHz setup and PSRAM |
 | `EPS vectors=0` | Test profile, NVS and next sequence number. Never restore an obsolete counter |
 | `registered=0` | Follow `PRACH`, `RAR`, `MSG3` and `EPS_REPORT` in order |

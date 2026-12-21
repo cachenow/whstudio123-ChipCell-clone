@@ -30,33 +30,33 @@ _Static_assert(sizeof(setup_masks) == 49 * MASK_BYTES && sizeof(setup_base) == s
                    sizeof(phich_delta) == 2 * PHICH_SAMPLES,
                "Msg4 profile");
 #ifdef CONFIG_CHIPCELL_IP
-enum { DRB_MASK_BYTES = 176, WORDS = DRB_MASK_BYTES / 4 };
+enum { DRB_BINS = 8 * 12, DRB_MASK_BYTES = (DRB_BINS * 23 + 31) / 32 * 4, WORDS = DRB_MASK_BYTES / 4 };
 _Static_assert(sizeof drb_masks == (1 + 8 * DRB_TB) * DRB_MASK_BYTES, "DRB MCS 9 basis");
 _Static_assert(sizeof drb_ctrl0 == sizeof setup_base && sizeof drb_ctrl1 == sizeof setup_base,
                "DRB control size");
 #ifdef CONFIG_SPIRAM
-// CPU0 reads one 176-byte row per nonzero nibble, instead of branching
-// over all 776 bits. The table contains only public coding differences.
-static uint32_t *nibbles;
+// Expand only public coding differences once, before radio playback.
+// A byte selects one contiguous row instead of two separate PSRAM reads.
+static uint32_t *byte_masks;
 static void prepare_drb(void)
 {
-    if (nibbles)
+    if (byte_masks)
         return;
-    uint32_t *rows = heap_caps_aligned_alloc(64, 2 * DRB_TB * 16 * DRB_MASK_BYTES,
-                                              MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    uint32_t *rows = heap_caps_aligned_alloc(64, DRB_TB * 256 * DRB_MASK_BYTES,
+                                             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!rows)
         return;
-    for (unsigned k = 0; k < 2 * DRB_TB; k++) {
-        uint32_t *base = rows + k * 16 * WORDS;
+    for (unsigned k = 0; k < DRB_TB; k++) {
+        uint32_t *base = rows + k * 256 * WORDS;
         memset(base, 0, DRB_MASK_BYTES);
-        for (unsigned v = 1; v < 16; v++) {
+        for (unsigned v = 1; v < 256; v++) {
             const uint32_t *prev = base + (v & (v - 1)) * WORDS;
-            const uint32_t *bit = drb_masks + (1 + k * 4 + __builtin_ctz(v)) * WORDS;
+            const uint32_t *bit = drb_masks + (1 + k * 8 + __builtin_ctz(v)) * WORDS;
             for (unsigned j = 0; j < WORDS; j++)
                 base[v * WORDS + j] = prev[j] ^ bit[j];
         }
     }
-    nibbles = rows;
+    byte_masks = rows;
 }
 #endif
 #endif
@@ -155,30 +155,30 @@ bool dcch_render(rar_window *out, const uint8_t mac[18])
     return render(out, bits, 36);
 }
 #ifdef CONFIG_CHIPCELL_IP
-// Five central PRBs, 690 QPSK RE. The same 128-point IFFT handles both widths.
+// PRBs 8 through 15, 1104 QPSK RE. The same 128-point IFFT handles both widths.
 bool drb_render(rar_window *out, const uint8_t mac[DRB_TB])
 {
     uint32_t bits[WORDS] __attribute__((aligned(16)));
     memcpy(bits, drb_masks, DRB_MASK_BYTES);
-    for (unsigned k = 0; k < 2 * DRB_TB; k++) {
-        unsigned v = (mac[k / 2] >> ((k & 1) * 4)) & 15;
+    for (unsigned k = 0; k < DRB_TB; k++) {
+        unsigned v = mac[k];
         if (!v)
             continue;
 #ifdef CONFIG_SPIRAM
-        if (nibbles) {
-            const uint32_t *row = nibbles + (k * 16 + v) * WORDS;
+        if (byte_masks) {
+            const uint32_t *row = byte_masks + (k * 256 + v) * WORDS;
             for (unsigned j = 0; j < WORDS; j++)
                 bits[j] ^= row[j];
             continue;
         }
 #endif
         for (; v; v &= v - 1) {
-            const uint32_t *row = drb_masks + (1 + k * 4 + __builtin_ctz(v)) * WORDS;
+            const uint32_t *row = drb_masks + (1 + k * 8 + __builtin_ctz(v)) * WORDS;
             for (unsigned j = 0; j < WORDS; j++)
                 bits[j] ^= row[j];
         }
     }
-    return render(out, (const uint8_t *)bits, 60);
+    return render(out, (const uint8_t *)bits, DRB_BINS);
 }
 bool HOT drb_stage(playback *p, const rar_window *in, bool ndi, unsigned deadline)
 {
@@ -203,6 +203,8 @@ static bool render(rar_window *out, const uint8_t *bits, int width)
     // the half-frame epoch, including the first four subframes, into the first CP sample.
     uint32_t step = (uint32_t)llround(tx_hz() * (4294967296.0 / 1920000));
     uint32_t phase = (7680u + RAR_START) * step;
+    // Place whole PRBs on the 25 RB grid. 8 PRBs start at 8, so 54 bins precede DC.
+    const int negative = 150 - ((25 - width / 12) / 2) * 12;
     // The correlation has finished. Clear all inactive bins once, including DC.
     iq *bins = scratch.ul.input, *time_iq = scratch.ul.bins;
     memset(bins, 0, sizeof scratch.ul.input);
@@ -211,7 +213,7 @@ static bool render(rar_window *out, const uint8_t *bits, int width)
         bool crs = l == 4 || l == 7 || l == 11;
         for (int j = 0; j < width; j++) {
             // Localized PRBs straddle the unused centre bin.
-            int k = j < width / 2 ? 128 - width / 2 + j : j - width / 2 + 1;
+            int k = j < negative ? 128 - negative + j : j - negative + 1;
             if (crs && j % 6 == (l == 7 ? 0 : 3)) {
                 bins[k] = (iq){0, 0};
                 continue;

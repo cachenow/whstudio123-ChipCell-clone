@@ -6,7 +6,11 @@
 #include "rar.h"
 #ifdef CONFIG_CHIPCELL_RAR
 #include "rar_tx.h"
+#include "esp_timer.h"
 #include "msg3.h"
+#ifdef CONFIG_CHIPCELL_IQ_PIPE
+#include "iq_pipe.h"
+#endif
 #include "sr.h"
 #include "connection.h"
 #include "eps.h"
@@ -17,7 +21,7 @@
 enum rar_status { RAR_NONE, RAR_LATE, RAR_ABORTED, RAR_PLAYED };
 static struct {
     unsigned epoch;
-    uint8_t bits;
+    uint16_t bits;
 } rar_statuses[64];
 static inline void record_response(unsigned half, enum rar_status status)
 {
@@ -26,19 +30,26 @@ static inline void record_response(unsigned half, enum rar_status status)
         rar_statuses[i].epoch = half / 16;
         rar_statuses[i].bits = 0;
     }
-    rar_statuses[i].bits |= status << (2 * ((half / 4) % 4));
+    rar_statuses[i].bits |= status << (2 * ((half / 2) % 8));
+}
+// An SF9 response in phase 13 would require Msg3 in the SI window.
+// Phase 15 is occupied by staging SI. Keep grant scheduling separate.
+static bool wide_access;
+static inline bool response_slot(unsigned half)
+{
+    return wide_access ? (half & 1) && half % HALF_COUNT < 13 : rar_opportunity(half);
 }
 #endif
 static const char *response_status(unsigned half)
 {
 #ifdef CONFIG_CHIPCELL_RAR
     static const char *const names[] = {"unplayed", "late", "aborted", "played"};
-    if (!rar_opportunity(half + 1))
+    if (!response_slot(half + 1))
         return "reserved";
     unsigned i = half / 16 % 64;
     if (rar_statuses[i].epoch != half / 16)
         return "expired";
-    return names[(rar_statuses[i].bits >> (2 * ((half / 4) % 4))) & 3];
+    return names[(rar_statuses[i].bits >> (2 * ((half / 2) % 8))) & 3];
 #else
     (void)half;
     return "monitor";
@@ -51,6 +62,10 @@ typedef struct {
     unsigned busy;
 #ifdef CONFIG_CHIPCELL_RAR
     bool rehearse;
+#ifdef CONFIG_CHIPCELL_IQ_PIPE
+    unsigned piped, scalar, collect_peak;
+    uint64_t collect_ticks;
+#endif
     unsigned sr_until, sr_windows, sr_hits, sr_forced, sr_missed, sr_expired, sr_peak, sr_max;
     bool grant_pending;
     unsigned grant_ready, grants, grant_max, ul_due, ul_captures, ul_missed, ul_decoded, ul_crc, ul_max,
@@ -64,10 +79,18 @@ typedef struct {
     unsigned ta_ready, ta_skip;
 #ifdef CONFIG_CHIPCELL_IP
     unsigned run_end, chain_at, chained, chain_max;
+    unsigned wrap_windows, wrap_ack, wrap_peak;
+    unsigned followups;
     unsigned first_crc, first_seen, with_ul, render_data_max;
+    unsigned render_count, data_busy, data_unready;
+    uint64_t render_cycles;
     unsigned valid_mac, drb_mac, srb_mac, bad_mac, heard_half;
     unsigned job_data, data_due, data_ready, data_played, data_deferred;
+    unsigned even_played, even_fill_max;
     unsigned last_ul_ok, reacquire_windows, reacquire_cycles;
+    unsigned last_data_ack, longest_gap, long_gaps;
+    unsigned resume_due, resume_grants;
+    unsigned setup_wait_until;
     bool reacquire;
     int rx_trim, rx_applied;
     int rx_candidate;
@@ -81,14 +104,16 @@ typedef struct {
     unsigned msg3_round, msg3_retries, msg3_recovered;
     unsigned msg3_due, msg3_captures, msg3_missed, msg3_collect_max;
     unsigned msg3_decoded, msg3_dmrs, msg3_crc, msg3_requests, msg3_max, msg3_iters;
-    unsigned reest[4];
+    unsigned reest[4], reject_due, rejects_played;
     unsigned last_request_half, last_cause;
     // CPU0 publishes the CRC decision before synthesizing SF4. CPU1
     // consumes only an exact half-frame match, then checks busy for IQ.
+    unsigned decision_us, margin_count, margin_under_100;
+    int margin_min_us;
     unsigned feedback, setup_ready, setup_render_max;
     unsigned setup_due, setup_guard, setup_played, setup_late, setup_aborted, setup_mix_max;
     unsigned phich_ack, phich_nack, phich_late, phich_max, feedback_submit, feedback_budget_min;
-    unsigned ready_half, processed_half, render_max;
+    unsigned response_due, ready_half, processed_half, render_max;
     unsigned planned, late, aborted, played, mix_max;
 #endif
     int lag16;
@@ -116,6 +141,15 @@ _Static_assert(sizeof capture == sizeof(prach_window), "extra RX buffer");
 #include "ul_trace.h"
 // Only CPU0 touches the soft history. A new SR starts a fresh RLC window.
 // The release store publishes both the decision and the exact capture epoch.
+static inline void publish_feedback(unsigned decision)
+{
+    // A shared clock is required across cores. The stamp is protected
+    // by the same release/acquire as the decision, one outstanding job.
+    if (CELL_VERBOSE)
+        ra.decision_us = (uint32_t)esp_timer_get_time();
+    __atomic_store_n(&ra.feedback, decision, __ATOMIC_RELEASE);
+}
+
 static const uint8_t rv[] = {0, 2, 3, 1};
 #ifdef CONFIG_CHIPCELL_IP
 static void render_data(unsigned due)
@@ -125,6 +159,10 @@ static void render_data(unsigned due)
     if (drb_fragment(mac) && drb_render(&capture.rar, mac))
         ra.data_ready = due;
     unsigned elapsed = esp_cpu_get_cycle_count() - start;
+    if (CELL_VERBOSE) {
+        ra.render_cycles += elapsed;
+        ra.render_count++;
+    }
     if (elapsed > ra.render_data_max)
         ra.render_data_max = elapsed;
 }
@@ -163,9 +201,16 @@ static void process_ul(unsigned half)
         first_ul m;
         bool parsed = r.crc_ok && parse_block(r.mac, 26, &m);
         bool more = parsed && drb_receive(&m, r.mac, 26);
+        // A full uplink IP packet often triggers another TCP segment.
+        // Give it one chance, never extend on padding or a zero BSR alone.
+        if (!more && parsed && m.lcid == DRB_LCID && m.sdu_bytes >= 3) {
+            more = true;
+            if (CELL_VERBOSE)
+                ra.followups++;
+        }
         if (parsed)
             ra.heard_half = half;
-        __atomic_store_n(&ra.feedback, (half << 3) | (more ? 2u : 0u) | r.crc_ok, __ATOMIC_RELEASE);
+        publish_feedback((half << 3) | (more ? 2u : 0u) | r.crc_ok);
         if (parsed) {
             ra.valid_mac++;
             ra.drb_mac += m.lcid == DRB_LCID;
@@ -253,7 +298,7 @@ static void process_ul(unsigned half)
     bool done = result == SEG_COMPLETE || (force && number == 3);
     bool more = result == SEG_MORE || result == SEG_DUPLICATE || (force && !done);
     unsigned decision = (half << 3) | (done ? 4u : 0u) | (more ? 2u : 0u) | (r.crc_ok || force);
-    __atomic_store_n(&ra.feedback, decision, __ATOMIC_RELEASE);
+    publish_feedback(decision);
     unsigned cycles = esp_cpu_get_cycle_count() - start;
     if (cycles > ra.ul_max)
         ra.ul_max = cycles;
@@ -275,6 +320,55 @@ static void process_ul(unsigned half)
     __atomic_store_n(&ra.busy, 0, __ATOMIC_RELEASE);
 }
 
+// UL-CCCH r8. A matching old identity is only a routing hint. It must
+// never authorize a bearer or replace the stored registration.
+static bool local_reestablishment(const uint8_t mac[7])
+{
+    const uint8_t *p = mac + 1;
+    unsigned crnti = ((p[0] & 31u) << 11) | (p[1] << 3) | (p[2] >> 5);
+    unsigned pci = ((p[2] & 31u) << 4) | (p[3] >> 4);
+    return mac[0] == 0 && !(p[0] & 0xe0) && !(p[5] & 3) && (p[5] & 12) != 12 &&
+           crnti == RAR_LAB_CRNTI && pci == 42;
+}
+
+#ifdef CONFIG_CHIPCELL_IP
+// Connected random access can carry a C-RNTI CE instead of UL-CCCH.
+// Accept only a complete seven-byte CE-only PDU. Skip leading padding
+// subheaders, then account for CE payloads in subheader order.
+static bool local_crnti(const uint8_t mac[7])
+{
+    unsigned pos = 0, bytes = 0, at = 7;
+    bool phr = false, bsr = false;
+    for (;;) {
+        if (pos + bytes >= 7)
+            return false;
+        unsigned h = mac[pos++], id = h & 31;
+        if (h & 0xc0)
+            return false;
+        if (id == 31) {
+            if ((h & 32) && (bytes || pos > 2))
+                return false;
+        } else if (id == 27 && at == 7) {
+            at = bytes;
+            bytes += 2;
+        } else if (id == 26 && !phr) {
+            phr = true;
+            bytes++;
+        } else if (id >= 28 && id <= 30 && !bsr) {
+            bsr = true;
+            bytes += id == 30 ? 3 : 1;
+        } else
+            return false;
+        if (!(h & 32))
+            return pos + bytes <= 7 && (id == 31 || pos + bytes == 7) && at < 7 &&
+                   (mac[pos + at] * 256u + mac[pos + at + 1]) == RAR_LAB_CRNTI;
+    }
+}
+#endif
+
+// Msg3 feedback bits 2:1 share the epoch and CRC word with PUSCH.
+enum msg3_action { MSG3_NO_REPLY = 0, MSG3_SETUP = 2, MSG3_REJECT = 4, MSG3_RESUME = 6 };
+
 static void process_msg3(unsigned half)
 {
     unsigned start = esp_cpu_get_cycle_count();
@@ -287,8 +381,18 @@ static void process_msg3(unsigned half)
     // Count attempts: continuous grants may always return at the same phase.
     bool synthetic = ra.rehearse && !r.request && (ra.msg3_decoded % 4 != 3);
     bool ack = synthetic || r.crc_ok;
-    unsigned outcome = (half << 3) | ((r.request || synthetic) ? 2u : 0u) | ack;
-    __atomic_store_n(&ra.feedback, outcome, __ATOMIC_RELEASE);
+    bool reject = !ra.rehearse && r.crc_ok && cell.ctx.stage == EPS_REGISTERED &&
+                  local_reestablishment(r.mac);
+    enum msg3_action action = MSG3_NO_REPLY;
+    if (r.request || synthetic)
+        action = MSG3_SETUP;
+    else if (reject)
+        action = MSG3_REJECT;
+#ifdef CONFIG_CHIPCELL_IP
+    else if (!ra.rehearse && r.crc_ok && local_crnti(r.mac))
+        action = MSG3_RESUME;
+#endif
+    publish_feedback((half << 3) | action | ack);
     unsigned elapsed = esp_cpu_get_cycle_count() - start;
     if (elapsed > ra.msg3_max)
         ra.msg3_max = elapsed;
@@ -309,7 +413,14 @@ static void process_msg3(unsigned half)
         ra.last_cause = (r.mac[6] >> 1) & 7;
         ra.last_request_half = half;
     }
-    if (r.request || synthetic) {
+    if (reject) {
+        // Same 144-bit transport block and TC-RNTI as Msg4. Contention
+        // identity, one-byte DL-CCCH ReestablishmentReject-r8, padding.
+        uint8_t mac[18] = {0x3c, 0x20, 1, 0x1f, [10] = 0x20};
+        memcpy(mac + 4, r.mac + 1, 6);
+        if (dcch_render(&capture.rar, mac))
+            ra.setup_ready = half + (half % 4 == 1 ? 1 : 3);
+    } else if (r.request || synthetic) {
 #ifdef CONFIG_CHIPCELL_IP
         ra.rx_trim = 0;
         ra.rx_candidate_half = 0;
@@ -353,7 +464,7 @@ static void process_ra(unsigned half)
         ra.hits[i].ratio = (unsigned)r.ratio;
     }
 #ifdef CONFIG_CHIPCELL_RAR
-    if (rar_opportunity(half + 1) && (ra.rehearse || r.id >= 0)) {
+    if (response_slot(half + 1) && (ra.rehearse || r.id >= 0)) {
         unsigned begin = esp_cpu_get_cycle_count();
         uint8_t test[RAR_BYTES];
         const uint8_t *msg;

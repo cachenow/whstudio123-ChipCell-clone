@@ -20,7 +20,7 @@ static bool IRAM_ATTR measure_sf8(playback *p, const chipcell_rf_profile_t *prof
     if ((int32_t)(target - esp_cpu_get_cycle_count()) < (int)S31_CPU_US(150))
         return true;
     select_rx(profile, (profile->rx_gain & 0xffffffu) | (60u << 24));
-    if (!adc_window(target, true, WORDS, CAP))
+    if (!adc_window(target, true, WORDS, CAP, NULL))
         return false;
     select_tx(profile);
     volatile uint32_t *b = p->b;

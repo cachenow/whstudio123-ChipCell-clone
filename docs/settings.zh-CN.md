@@ -9,6 +9,8 @@
 | 想改什么 | 在哪里改 | 还要注意什么 |
 | --- | --- | --- |
 | 广播时长、发射开关、演练、缓存校频或以太网 | `idf.py --preview menuconfig` → **ChipCell** · [配置定义](../main/Kconfig.projbuild) | 保存后重新编译。[默认值](../sdkconfig.defaults)用于初始化新配置。复用已有目录时核对本地 `sdkconfig`。 |
+| 校频回退 | `CONFIG_CHIPCELL_HOLDOVER` | 新建的屏蔽发射配置默认开启，沿用旧 sdkconfig 时请核对开关。详见[回退机制](architecture.zh-CN.md)。 |
+| 上行 IQ 流水线 | `CONFIG_CHIPCELL_IQ_PIPE` | 本地网页默认开启。使用 BitScrambler 和一对 AXI GDMA 通道，复用空闲的译码内存。关闭后用 CPU 做抽取。以太网模式不启用。[读懂计时](performance.zh-CN.md) |
 | 串口详情 | `CONFIG_CHIPCELL_VERBOSE` | 默认关闭。开启后可查看逐帧 MIB、射频寄存器和完整时序统计。仅排查上行时才需要 `CONFIG_CHIPCELL_UL_TRACE`。 |
 | 网页内容 | [main/page.c](../main/page.c) 的 `BODY` | 可把 `Welcome to ChipCell.` 换成等长的 `Welcome to MyLabLTE.`。字节数改变时，按整段 HTML 正文的新字节数同步改 `Content-Length` 和长度断言。 |
 | 用户资料 | [测试卡](usim.zh-CN.md) → [S31 的 NVS](subscriber.zh-CN.md) | 密钥不要写进源码。只更新应用可保留用户计数器。 |

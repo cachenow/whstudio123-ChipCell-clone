@@ -4,6 +4,94 @@
 
 A complete response on the handset demonstrates end-to-end delivery. A playback counter measures local timing. Offline replay checks only the injected inputs. The runs below used different builds and should be evaluated separately.
 
+## Page delivery on the default firmware
+
+A vivo S17t connected to one ESP32-S31 at 320 MHz in a shielded setup on B41 at 2500 MHz, 5 MHz TDD. Wi-Fi, Ethernet, frame tracing and detailed counters were off. We injected no faults. Neither reference scan decoded a MIB, so the board applied +15,400 Hz from NVS. Registration completed 9.2 s after broadcast began. The first GET arrived at 11.4 s.
+
+The tests ran in the order shown on one boot. Handset replies renewed the 300 s idle timer. Each GET opened a fresh TCP connection from the phone via ADB. The short request was 55 bytes and the long one 505 bytes. Both fetched the built-in 660-byte page. We checked SHA-256 over the entire HTTP response. Latency covers successful requests. Body goodput includes time spent on failures.
+
+| Request and window | Verified | Median ms | P95 ms | Slowest success ms | Body B/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Short · 12 s | 33/33 | 284 | 625 | 699 | 1,776.5 |
+| Long · 12 s | 10/11 | 572.5 | 877 | 877 | 528.3 |
+| Long · 120 s | 199/201 | 516 | 678 | 1513 | 1,090.3 |
+| Short · 120 s | 371/371 | 281 | 330 | 1269 | 2,037.0 |
+
+The first long request timed out after 6.032 s. The next completed in 503 ms. Attempts 195 and 196 of the 120 s long-request run failed in 3.032 and 3.037 s. The next finished in 1.513 s without a reboot or airplane mode toggle. ADB samples showed LTE service throughout that run. The longest intervals between successful completions in the two 120 s windows were 7.688 s and 1.307 s respectively. This includes intervening failures and TCP setup, excluding the edges of each window. The early timeout remains unexplained. These short runs cannot establish long-term uptime. See [performance, access fixes and fault injection](performance.md).
+
+## Eight downlink resource blocks and overlapped reception
+
+Two shielded B41 runs on the vivo S17t delivered **6,926 and 7,119 B/s** with 207/207 verified 4 KiB responses. Every GET used a fresh TCP connection. The larger body is for measurement only. The default page remains 660 bytes.
+
+The original page passed 90/90 long GETs of 505 bytes, with a 1.877 s maximum. The receiver still counted 61 sequence gaps and 51 dropped segments. A separate traced run passed 77/78 and timed out once during 5.77 s without CRC-valid uplink data. An intermediate build also timed out with zero gaps. See [the optimization steps, 80 ms boundary and failed trials](performance.md).
+
+**Earlier default firmware.** A clean build with detailed counters off and the renewable 300 s idle timer registered after 10.0 s on air. The first GET reached the board at 12.2 s. In a 12 s window per request size, short requests verified 26/26 and long requests 9/10. One attempt timed out after 6.030 s and the next succeeded in 2.304 s. A follow-up on the same boot ran 30 s per size. Short requests verified 92/92 with a 287 ms median, long requests 50/50 with a 548 ms median. The default build lacks a per-frame trace, so this timeout cannot be tied to a particular radio event.
+
+## Six resource blocks on the downlink
+
+On a shielded vivo S17t link, expanding the data grant from five to six PRBs raised verified 4 KiB HTTP goodput from **4,240 to 5,592 B/s** in the final comparison. All runs used one ESP32-S31 N16R16 at a nominal 320 MHz, B41 at 2500 MHz, 5 MHz TDD configuration 1, QPSK, DL MCS 9 and UL MCS 4. The board reused the same +15,400 Hz NVS correction on every boot. Wi-Fi and Ethernet were off.
+
+| Downlink build | Verified GETs | Median | P95 | Body B/s | Deferred blocks | Bearer restorations |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 PRBs, baseline | 66/67 | 771 ms | 1,514 ms | 4,240 | 1 | 1 |
+| 6 PRBs, first build | 84/84 | 637.5 ms | 889 ms | 5,719 | 5 | 1 |
+| 6 PRBs, timed 4-bit lookup | 83/83 | 661 ms | 959 ms | 5,645 | 6 | 0 |
+| 6 PRBs, timed 8-bit lookup | 83/83 | 643 ms | 940 ms | 5,592 | 0 | 0 |
+
+Use the 4 KiB method below with automatic calibration. Each row is one 100 s broadcast with a 60 s request window. The timed builds add a cycle sum and count around `render_data`. For the last row apply the [byte lookup](../main/rar_tx.c) to the same six-PRB code. The current verbose build also breaks down deferrals. The phone starts a fresh TCP connection per request. The failed baseline request ended after 4.04 s with no matching response. The four runs played 20,000/20,000 half-frames each with no missed scheduled uplink captures or late feedback.
+
+**Where the time went.** With 3,436 and 3,440 render attempts, respectively, mean CPU0 time fell from 414,556 to 319,846 cycles (1.296 to 1.000 ms at 320 MHz). The observed maximum fell from 560,429 to 498,137 cycles. The byte table cost 5,451,264 extra bytes of PSRAM. Minimum free heap was 10,111,856 bytes. The two timed builds delivered nearly identical goodput. The main benefit was more time before handoff. Each downlink block can carry 114 rather than 94 PDCP bytes. The final run had 3,221/3,635 first-pass uplink CRC successes, nine uplink sequence gaps, ten drops and 73 µs minimum feedback margin. Uplink conditions varied between boots. The measured 32% gain includes those differences and a baseline timeout.
+
+**Offline checks.** An independent srsRAN UE decoded 256 random 936-bit blocks at each of 0, +7, −20 and +20 kHz with alternating NDI. Both the byte lookup and per-bit fallback passed every CRC and payload comparison. Cycling each MAC byte through all 256 values produced byte-identical packed IQ on both paths at 0, +15.4 and ±20 kHz. A separate fragmentation test with a stub cipher replayed all IP lengths from 28 to 1,500 bytes, including a repeated render before each commit. All 10,612 blocks reassembled correctly.
+
+### Original 660-byte page with logo
+
+The same phone requested the unmodified page with the 55-byte and 505-byte requests described below. Both builds used +15,400 Hz from NVS. Each request size ran for 30 s. Times include TCP setup and SHA-256 verification, excluding browser rendering.
+
+| Request | 5 PRBs, the optimized rounding build verified · median · P95 | 6 PRBs, the six-PRB byte lookup build verified · median · P95 |
+| --- | --- | --- |
+| 55 bytes | 45/46 · 409 ms · 949 ms | 61/62 · 356 ms · 599 ms |
+| 505 bytes | 31/31 · 709 ms · 2,246 ms | 47/47 · 591 ms · 721 ms |
+
+The six-PRB run had one failed request after 3.028 s, followed by a 2.606 s success. The board counted 108 GETs for 109 attempts, one bearer restoration, five uplink gaps and four drops. It played all 20,000 half-frames with 1,185 data blocks, zero deferrals and 101 µs minimum feedback margin. The counters cannot link the failed request to a particular radio event.
+
+**Default firmware check.** A clean build of the six-PRB byte lookup build with detailed counters off and the renewable 300 s idle timer registered 22.6 s after RF start. The board reused +15,400 Hz from NVS, reported a UE reply and renewed its timer. Two consecutive tests on this boot used 12 s and then 15 s per request size. Short requests verified 25/25 and 38/38. Long requests verified 9/10 and 7/8. The first long-request failure took 6.034 s and was followed by successful responses without intervention. Longer requests still stall intermittently. The firmware serves the original page with its logo.
+
+## B41 TDD throughput on a vivo S17t
+
+We compared `264778e` with the five-PRB SF4 reuse build on one shielded ESP32-S31 N16R16 at 320 MHz. Both used 2500 MHz, 5 MHz TDD configuration 1, PCI 42, the same test SIM, UL MCS 4 and DL MCS 9. Wi-Fi and Ethernet were off. The phone reached the S31 directly over LTE. ADB started the test and read the results.
+
+| Response body and request | Build | Verified | Median | P95 | Body bytes/s |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 660 B page, 55 B GET | Original | 48/49 | 454.5 ms | 927 ms | 1,043 |
+| 660 B page, 55 B GET | Optimized | 59/59 | 366 ms | 987 ms | 1,296 |
+| 660 B page, 505 B GET | Original | 33/33 | 760 ms | 1,642 ms | 711 |
+| 660 B page, 505 B GET | Optimized | 36/37 | 691.5 ms | 1,582 ms | 666 |
+| 4 KiB test body, 55 B GET | Original | 40/41 | 1,259.5 ms | 2,257 ms | 2,685 |
+| 4 KiB test body, 55 B GET | Optimized | 61/62 | 743 ms | 1,553 ms | 4,165 |
+
+The larger transfer delivered **55% more verified bytes per second**. The small page still pays for TCP setup and uplink grants. Its short-request P95 rose by 60 ms. A 6.04 s timeout on the last long request reduced that group’s goodput despite the lower median. Each build had one failed 4 KiB request and two bearer restorations during its 100-second bulk run. All four broadcasts played 20,000/20,000 half-frames each. In the optimized bulk run, 1,595 of 3,107 data blocks used the extra SF4 opportunities. Of 4,213 matching feedback decisions, 65 had less than 100 µs to spare. The minimum was 41 µs, with zero missing decisions. These are short runs on a single phone.
+
+### Repeating the comparison
+
+- Keep the setup shielded. Enable detailed counters, set a fixed 100 s window and disable extension. Two initial boots could not decode the reference MIB. For these comparisons only, both lab builds used the same previously measured +9,600 Hz after the normal 10.24 s warm-up. Both still ran the timing checks. The repository retains automatic reference acquisition. The correction is specific to this board and session.
+- Check `event=bearer_ready`, PLMN `00101`, EARFCN 39690, PCI 42 and the phone route from `172.16.0.2` to `172.16.0.1`. Use fresh TCP connections in sequence. Run the two GET sizes for 30 s each. In a separate build replace only the test response body with the 4,096 ASCII characters from Python’s `hashlib.shake_256(b'ChipCell/TDD/4096').hexdigest(2048)`, updating Content-Length and the size assertion. Run for 60 s. Let the last request finish.
+- On the phone send `GET / HTTP/1.1`, `Host: 172.16.0.1`, `Connection: close` and an empty line with CRLF line endings. For the long request insert `X-Test: ` plus 440 uppercase X characters before Connection. Time from before opening TCP through SHA-256 verification of the entire HTTP/1.0 response, including headers. Use a 6 s timeout for the page and 10 s for the test body. Median and nearest-rank P95 cover verified responses. Divide verified body bytes by elapsed time from the first attempt to the last completion, including failures and gaps.
+- A separate exploratory run with 32 s per request size measured original medians of 514 and 842 ms. Enabling just the extra SF4 opportunities gave 360 and 667 ms. The last long request crossed RF shutdown and failed. The short tests vary between boots.
+
+## Starting from saved calibration
+
+Two further 100 s runs on the same vivo setup used the board’s existing NVS record. Neither startup decoded a fresh MIB. Both printed `CAL_HOLDOVER source=cached` for PCI 186 at 2330 MHz, applied +15,400 Hz and completed 20,000 half-frames. The age of this record is unknown. These results are separate from the fixed +9,600 Hz comparison above.
+
+| Build | Registration after RF start | Verified GETs, short + long | Feedback matched | Margin below 100 µs | Minimum margin |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Saved correction | 19.6 s | 54/54 + 37/37 | 4,883 | 50 | 65 µs |
+| the optimized rounding build | 8.8 s | 45/46 + 31/31 | 5,288 | 5 | 81 µs |
+
+Each run restored the bearer once. No feedback was late, no scheduled uplink capture was missed and no data block was deferred. One GET timed out in the second run. Registration times include phone search and retries. They cannot isolate SIM latency. The second build inlines RISC-V rounding for soft bits. Two runs cannot establish causality or a worst-case timing guarantee.
+
+A third boot of the optimized rounding build used a clean default build with detailed counters off and the renewable 300 s idle timer on. Both searches returned `no_mib`. The same NVS correction started the cell. The board reported `idle_timer_renewed` and `ue_reply`. Over two 12 s windows the phone verified 21/21 short and 11/11 long requests. Registration took 21.4 s after RF start. This short check did not test idle expiry.
+
 ## iPhone 16 and the local page
 
 **Safari on an iPhone 16 displayed the local page and ChipCell logo over LTE.** We used a shielded setup on Band 41 at 2500 MHz, 5 MHz TDD, with APN `babylte`. The URL stayed the same throughout, `http://172.16.0.1/`.

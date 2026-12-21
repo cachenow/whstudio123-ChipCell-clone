@@ -164,6 +164,20 @@ bool replay(bool rf, unsigned halves)
     sample_gap = stale_clock = late_clock = 0;
     static bool used;
     static bool failed;
+    // USB reset can leave the last RF bank selected even after the
+    // engines stop. Only reclaim a known owner on the initial dry run.
+    static bool first = true;
+    if (first && !rf && esp_reset_reason() == ESP_RST_USB) {
+        uint32_t owner = REG_READ(BANK);
+        if ((owner == 0x00ff0000u || owner == 0xff000000u) &&
+            !(REG_READ(PLAY) & BIT(31)) && !(REG_READ(0x20109004) & BIT(31))) {
+            REG_WRITE(BANK, 0);
+            __asm__ volatile("fence" ::: "memory");
+            if (!REG_READ(BANK))
+                puts("ChipCell event=idle_bank_reclaimed");
+        }
+    }
+    first = false;
     if (failed || used || REG_READ(BANK) != 0 || !halves || halves > 720000 || !start_renderer()) {
         puts("PLAY reason=precondition ok=0");
         return false;
@@ -179,6 +193,10 @@ bool replay(bool rf, unsigned halves)
 #ifdef CONFIG_CHIPCELL_IP
     drb_stats = (bearer_stats){0};
     ra.run_end = halves;
+#endif
+#ifdef CONFIG_CHIPCELL_IQ_PIPE
+    bool piped = iq_pipe_init(&capture.msg3, (void *)RF_BANK_A, (void *)RF_BANK_B);
+    CELL_DETAIL("IQ_PIPE enabled=%u\n", piped);
 #endif
     rar_tx_init();
     ra.rehearse = !rf;
@@ -200,9 +218,17 @@ bool replay(bool rf, unsigned halves)
 #endif
     const char *reason = "preload";
     bool ok = preload(&p, (void *)RF_BANK_A, (void *)RF_BANK_B);
+#ifdef CONFIG_CHIPCELL_RAR
+    // The complete pre-rotated cache bounds even-frame SF5 staging.
+    wide_access = ok && playback_cached(&p);
+#endif
     if (!rf) {
         for (int n = 0; n < HALF_COUNT && ok; n++) {
             stage(&p, n);
+            if (!n && p.can_overlap) {
+                begin_si(&p);
+                finish_si(&p);
+            }
 #ifdef CONFIG_CHIPCELL_PRACH
             if (n % 4 == 2) {
                 for (unsigned j = 0; j < TAIL * PAGE; j++)
@@ -250,8 +276,8 @@ bool replay(bool rf, unsigned halves)
                 ok = false;
                 break;
             }
-            // Both banks are now released for 2776 us. Fill this half's tail
-            // and the next lead here. No copy in the short sf4/9 -> sf0/5 gap.
+            // The next 2776 us include any capture into B. Prepare the
+            // tail and the next lead before the short SF4/9 -> SF0/5 gap.
             // Start the following frame's PBCH nearly 9 ms before its RF deadline.
             reason = "pbch_submit";
             // A registration in the final frame can renew the deadline
@@ -264,10 +290,10 @@ bool replay(bool rf, unsigned halves)
             unsigned begin = esp_cpu_get_cycle_count();
             unsigned released = begin;
 #ifdef CONFIG_CHIPCELL_PRACH
-            // The next lead in odd SFNs needs only nine cold pages.
-            // Even SFNs can require 126, so keep their staging window intact.
             bool listen = h % 4 == 2;
 #ifdef CONFIG_CHIPCELL_RAR
+            if (wide_access)
+                listen = !(h & 1) && response_slot(h + 1);
             enum sf7_kind kind = sf7_plan(h, halves);
             if (ra.grant_pending && ra.grant_ready == h) {
                 // The SF1 containing the grant has actually finished.
@@ -286,11 +312,16 @@ bool replay(bool rf, unsigned halves)
             // returning good uplink blocks. A silent UE still has the
             // normal PRACH opportunity and full recovery periods.
             bool active = h - ra.last_ul_ok < HALF_COUNT;
-            if (ra.refresh && !ra.reacquire && h % HALF_COUNT != 10)
+            if (ra.resume_due || (ra.refresh && !ra.reacquire && h % HALF_COUNT != 10))
                 listen = false;
-            if (ra.refresh && !ra.reacquire && h % 4 == 1 && (h % HALF_COUNT != 9 || active) &&
+            // SF4 has the same CRS and DCI in every frame. Even SFNs
+            // must also stage 126 cold pages for SF5. Only use them
+            // with the pre-rotated page cache and a responsive UE.
+            bool extra = h % 4 == 3 && active && playback_cached(&p);
+            if (ra.refresh && !ra.reacquire && (h % 4 == 1 || extra) && (h % HALF_COUNT != 9 || active) &&
                 before_end(h + 1, halves) &&
-                ra.refresh != h + 1 && (kind == SF7_NONE || kind == SF7_UL) && !ra.msg3_due &&
+                ra.refresh != h + 1 && (kind == SF7_NONE || kind == SF7_UL || kind == SF7_GRANT) &&
+                !ra.msg3_due && !ra.setup_due && !ra.status_due && !ra.dl_due &&
                 !__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE) && drb_pending()) {
                 if (kind == SF7_UL) {
                     ra.data_due = h + 1;
@@ -303,13 +334,8 @@ bool replay(bool rf, unsigned halves)
                 }
             }
             bool data = ra.data_due && ra.data_due == h;
-            if (data) {
+            if (data)
                 ra.data_due = 0;
-                if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE) || ra.data_ready != h) {
-                    ra.data_deferred++;
-                    data = false;
-                }
-            }
 #else
             const bool data = false;
 #endif
@@ -338,13 +364,16 @@ bool replay(bool rf, unsigned halves)
 #ifdef CONFIG_CHIPCELL_IP
             if (ra.reacquire) {
                 pending = false;
-                if (!rar_opportunity(h + 1))
+                if (!response_slot(h + 1))
                     listen = false;
             }
 #endif
             bool occupied = data || refresh || ra.msg3_due || ra.setup_due || ra.dl_due || ra.sr_until || ra.ul_due || pending ||
                             ra.status_due || kind == SF7_SR || kind == SF7_UL;
             bool setup = ra.setup_due && ra.setup_due == h;
+            bool reject = setup && ra.reject_due == h;
+            if (reject)
+                ra.reject_due = 0;
             bool feedback = false;
             if (setup || occupied)
                 listen = false;
@@ -357,14 +386,20 @@ bool replay(bool rf, unsigned halves)
                 tail_max = spent;
             begin = esp_cpu_get_cycle_count();
             if (before_end(h + 1, halves)) {
-                stage_base(&p, h + 1);
+#if defined(CONFIG_CHIPCELL_IP) && defined(CONFIG_SPIRAM)
+                if (kind == SF7_UL && p.can_overlap && h % HALF_COUNT == HALF_COUNT - 1)
+                    begin_si(&p);
+                else
+#endif
+                    stage_base(&p, h + 1);
                 if (h & 1) {
                     reason = "pbch_late";
                     if (__atomic_load_n(&published, __ATOMIC_ACQUIRE) != h + 1) {
                         ok = false;
                         break;
                     }
-                    overlay(&p);
+                    if (!p.lead_pending)
+                        overlay(&p);
                 }
             }
             spent = esp_cpu_get_cycle_count() - begin;
@@ -398,6 +433,22 @@ bool replay(bool rf, unsigned halves)
                 if (!measure_sf8(&p, &profile, at)) {
                     ok = false;
                     break;
+                }
+            }
+#endif
+#ifdef CONFIG_CHIPCELL_IP
+            // Only the mixer reads capture.rar. Until now CPU1 was
+            // filling independent bank pages, so let CPU0 finish in
+            // parallel. Do not wait, and never consume an older render.
+            if (data) {
+                bool busy = __atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE);
+                if (busy || ra.data_ready != h) {
+                    if (CELL_VERBOSE) {
+                        ra.data_busy += busy;
+                        ra.data_unready += !busy;
+                    }
+                    ra.data_deferred++;
+                    data = false;
                 }
             }
 #endif
@@ -478,6 +529,10 @@ bool replay(bool rf, unsigned halves)
             }
 #endif
             unsigned fill = esp_cpu_get_cycle_count() - released;
+#if defined(CONFIG_CHIPCELL_RAR) && defined(CONFIG_CHIPCELL_IP)
+            if (data && h % 4 == 0 && fill > ra.even_fill_max)
+                ra.even_fill_max = fill;
+#endif
             if (fill > fill_max)
                 fill_max = fill;
             reason = "fill_late";
@@ -518,14 +573,22 @@ bool replay(bool rf, unsigned halves)
             if (data && tail_points == RAR_POINTS) {
                 drb_commit();
                 ra.data_played++;
+                ra.even_played += h % 4 == 0;
             }
 #endif
             if (refresh && tail_points == RAR_POINTS)
                 ra.advances++;
             else if ((status || dcch) && tail_points == RAR_POINTS)
                 ra.status_played++;
-            else if (setup && tail_points == RAR_POINTS) {
+            else if (reject && tail_points == RAR_POINTS) {
+                ra.rejects_played++;
+            } else if (setup && tail_points == RAR_POINTS) {
                 ra.setup_played++;
+#ifdef CONFIG_CHIPCELL_IP
+                // A matching CE can request an SRB grant for this
+                // Setup only. No extra grants while the phone is silent.
+                ra.setup_wait_until = h + 600;
+#endif
                 ra.dl_ndi = false;
                 // SetupComplete is mandatory. Grant SF7 directly on the first legal
                 // opportunity instead of relying on reception of a one-bit SR.
@@ -549,6 +612,9 @@ bool replay(bool rf, unsigned halves)
                     ok = false;
                     break;
                 }
+#ifdef CONFIG_CHIPCELL_RAR
+                ra.response_due = h + 1;
+#endif
                 submitted++;
             }
 #endif

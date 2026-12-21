@@ -22,7 +22,6 @@
 #ifdef CONFIG_CHIPCELL_HOLDOVER
 #include "holdover.h"
 #include "nvs.h"
-static hold_hint hint;
 #endif
 #include "soc/soc.h"
 #include "soc/hp_system_reg.h"
@@ -229,8 +228,6 @@ static bool survey(int khz, boot_record *out, int64_t deadline, bool *clean)
         pss += hit.pss_found;
         pbch += hit.pbch_attempted;
         if (!ok || !cal_add(&window, &(observation){ticks, hit})) {
-            if (ok)
-                prior = false; // CRC-valid but inconsistent identity or frame timing
             // PSS repeats every 5 ms. A strong peak gives timing and root
             // even when SSS is ambiguous. Alternate the two half-frames
             // before resuming the sweep. Only a CRC-valid MIB can lock.
@@ -255,9 +252,6 @@ static bool survey(int khz, boot_record *out, int64_t deadline, bool *clean)
         if (decoded == 0)
             first_ms = (int)((esp_timer_get_time() - started) / 1000);
         decoded++;
-#ifdef CONFIG_CHIPCELL_HOLDOVER
-        hold_observe(&hint, khz, hit.hz);
-#endif
         failures = 0;
         probes = 0;
         root = hit.pci % 3;
@@ -303,8 +297,9 @@ static bool survey(int khz, boot_record *out, int64_t deadline, bool *clean)
            "rejected_windows=%d max_dsp_us=%u reacquire=%d ms=%u\n",
            khz, good, tracking, hints, pss, pbch, decoded, result.used, rejected, peak / S31_CPU_MHZ,
            searches, (unsigned)((esp_timer_get_time() - started) / 1000));
-    // A full window that failed stability checks must not fall back.
-    *clean = prior && good >= 4 && !misses && !rejected && decoded < CAL_MIN && !rx_pll_status();
+    // Weak, inconsistent or absent observations cannot replace the cache.
+    // A failed capture or lost PLL lock is a hardware fault instead.
+    *clean = prior && good > 0 && !misses && !rx_pll_status();
     return stable;
 }
 
@@ -324,48 +319,30 @@ enum boot_path cal_resume(boot_record *out)
 
 #ifdef CONFIG_CHIPCELL_HOLDOVER
 // Run only after RF shutdown. Never touch the subscriber namespace.
-// NVS checks its blob CRC. Validate the full profile and read back
-// the committed use count before allowing a cached restart.
+// Read-only fallback incurs no flash writes, even after many cold boots.
 static bool saved_reference(boot_record *r, bool fresh)
 {
     nvs_handle_t n;
-    if (nvs_open("cell_rf", NVS_READWRITE, &n) != ESP_OK)
+    if (nvs_open("cell_rf", fresh ? NVS_READWRITE : NVS_READONLY, &n) != ESP_OK)
         return false;
     holdover h = {0};
     size_t size = sizeof h;
     bool found = nvs_get_blob(n, "ref_v1", &h, &size) == ESP_OK && size == sizeof h && hold_valid(&h);
-    bool ok = false;
-    if (fresh) {
-        if (found && !h.used && h.ref.tx == r->tx && h.ref.khz == r->khz && h.ref.pci == r->pci) {
-            ok = true; // unchanged correction, avoid an unnecessary flash write
-            goto done;
+    bool ok = found;
+    if (!fresh) {
+        if (found) {
+            *r = h.ref;
+            printf("CAL_HOLDOVER source=cached ref_khz=%d pci=%d tx_hz=%d age=unknown\n",
+                   r->khz, r->pci, r->tx);
         }
+    } else if (!found || h.ref.tx != r->tx || h.ref.khz != r->khz || h.ref.pci != r->pci) {
         h = (holdover){HOLD_VERSION, RF_CENTER_HZ, 0, *r};
-        if (!hold_valid(&h))
-            goto done;
-    } else {
-        if (!found)
-            goto done;
-        if (!hold_agrees(&hint, h.ref.tx)) {
-            printf("CAL_CONFLICT n=%u lo=%.1f hi=%.1f cached=%d\n", hint.n, hint.lo, hint.hi, h.ref.tx);
-            goto done;
-        }
-        h.used++;
+        holdover check;
+        size = sizeof check;
+        ok = hold_valid(&h) && nvs_set_blob(n, "ref_v1", &h, sizeof h) == ESP_OK &&
+             nvs_commit(n) == ESP_OK && nvs_get_blob(n, "ref_v1", &check, &size) == ESP_OK &&
+             size == sizeof check && hold_valid(&check) && check.ref.check == r->check;
     }
-    if (nvs_set_blob(n, "ref_v1", &h, sizeof h) != ESP_OK || nvs_commit(n) != ESP_OK)
-        goto done;
-    holdover check;
-    size = sizeof check;
-    ok = nvs_get_blob(n, "ref_v1", &check, &size) == ESP_OK && size == sizeof check &&
-         check.version == h.version && check.center == h.center && check.used == h.used &&
-         check.ref.magic == BOOT_MAGIC && check.ref.check == h.ref.check &&
-         boot_check(&check.ref) == h.ref.check;
-    if (ok && !fresh) {
-        *r = h.ref;
-        printf("CAL_HOLDOVER source=cached use=%u limit=%u tx_hz=%d age=unknown hints=%u\n",
-               (unsigned)h.used, HOLD_LIMIT, r->tx, hint.n);
-    }
-done:
     nvs_close(n);
     return ok;
 }
@@ -389,9 +366,6 @@ bool calibrate(void)
     esp_phy_test_start_stop(0);
     cal_init();
     boot_record record = {0};
-#ifdef CONFIG_CHIPCELL_HOLDOVER
-    hint = (hold_hint){0};
-#endif
     int64_t started = esp_timer_get_time(), deadline = started + 8000000;
     bool clean = true;
     bool ok = survey(2330000, &record, deadline, &clean) ||
@@ -405,8 +379,11 @@ bool calibrate(void)
         record.magic = BOOT_MAGIC;
 #ifdef CONFIG_CHIPCELL_HOLDOVER
         printf("CAL_CACHE verified=%d\n", saved_reference(&record, true));
-    } else if (clean && saved_reference(&record, false)) {
-        // The same one-shot handoff, playback rehearsal and timeout apply.
+    } else if (clean) {
+        if (!saved_reference(&record, false)) {
+            puts("CAL_CACHE unavailable=1");
+            return false;
+        }
 #endif
     } else {
         return false;

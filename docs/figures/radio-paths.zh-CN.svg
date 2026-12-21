@@ -85,7 +85,7 @@
 <g id="response" transform="translate(0 0)">
 <rect x="28" y="584" width="210" height="80" rx="10" fill="#e9f4ff" stroke="#b4d5ec" stroke-width="1.5"/>
 <text x="133.0" y="620.0" font-size="19" fill="#006baf" font-weight="700" text-anchor="middle">PDSCH 编码比特</text>
-<text x="133.0" y="645.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">3 或 5 个 PRB</text>
+<text x="133.0" y="645.0" font-size="17" fill="#415c72" font-weight="400" text-anchor="middle">3 或 8 个 PRB</text>
 <path d="M238 624 H263" fill="none" stroke="#006baf" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M262 618 l10 6 -10 6 Z" fill="#006baf" stroke="#006baf" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="273" y="584" width="210" height="80" rx="10" fill="#e9f4ff" stroke="#b4d5ec" stroke-width="1.5"/>

@@ -81,12 +81,44 @@ static void HOT constituent(int k, const uint8_t *perm, uint8_t *bits)
     }
 }
 
-static int HOT valid_crc(const uint8_t *bits, int k)
+// CRC24A on packed bytes. The single decoder owns the table. Build it
+// in the dry run, with lazy setup for standalone host decodes.
+static uint32_t crc24a[256];
+static void prepare_crc(void)
 {
+    for (unsigned i = 0; i < 256; i++) {
+        uint32_t x = i << 16;
+        for (unsigned b = 0; b < 8; b++)
+            x = (x << 1) ^ ((x & 0x800000u) ? 0x864cfbu : 0);
+        crc24a[i] = x & 0xffffffu;
+    }
+}
+
+// Hard decisions are exactly 0 or 1. Each product gathers four
+// decisions into its top nibble of interest, most significant bit first.
+static inline uint8_t pack_decisions(const uint8_t *p)
+{
+    uint32_t a, b;
+    memcpy(&a, p, 4);
+    memcpy(&b, p + 4, 4);
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    a = __builtin_bswap32(a);
+    b = __builtin_bswap32(b);
+#endif
+    return (uint8_t)(((a * 0x08040201u) >> 20) | ((b * 0x08040201u) >> 24));
+}
+
+static int HOT valid_crc(uint8_t *bits, int k)
+{
+    if (!crc24a[1])
+        prepare_crc();
     uint32_t crc = 0;
-    for (int i = 0; i < k; i++) {
-        unsigned top = ((crc >> 23) ^ bits[i]) & 1u;
-        crc = (crc << 1) ^ (top ? 0x864cfbu : 0);
+    // Pack in place behind the read cursor. A failed iteration overwrites
+    // all k hard decisions before checking the next one.
+    for (int i = 0; i < k / 8; i++) {
+        uint8_t v = pack_decisions(bits + 8 * i);
+        bits[i] = v;
+        crc = (crc << 8) ^ crc24a[((crc >> 16) ^ v) & 255];
     }
     return !(crc & 0xffffffu);
 }
@@ -124,14 +156,14 @@ static bool HOT decode(const int8_t *llr, uint8_t *bits, unsigned *iterations, i
     return false;
 }
 
-// CP removal and 25:3 sampling. Average four adjacent ADC samples before
+// CP removal and 25:3 sampling. Average six adjacent ADC samples before
 // dropping to 1.92 Msps. Retain the original x2 output scale. Start 2
 // low-rate samples inside the CP to tolerate trigger and propagation skew.
 void HOT msg3_collect(msg3_window *out, const volatile uint32_t *raw, int lag16)
 {
     // TDD timing offset 624 Ts = 325 ADC samples. adc_window bounds lag to 2 us.
     enum { FIRST = (2000 - MSG3_START_US) * 16 - 325, LAST = 960 + 137 * 5 + 8 + 127 };
-    _Static_assert(MSG3_SYMBOLS == 13 && FIRST >= 32 + 2 && FIRST + (LAST * 25 + 1) / 3 + 1 < MSG3_WORDS,
+    _Static_assert(MSG3_SYMBOLS == 13 && FIRST >= 32 + 3 && FIRST + (LAST * 25 + 1) / 3 + 2 < MSG3_WORDS,
                    "Msg3 sample bounds");
     const int origin = FIRST - lag16;
     for (int l = 0; l < MSG3_SYMBOLS; l++) {
@@ -139,15 +171,18 @@ void HOT msg3_collect(msg3_window *out, const volatile uint32_t *raw, int lag16)
         unsigned j = origin + ((t * 25 + 1) / 3);
         unsigned phase = (t + 1) % 3;
         for (int k = 0; k < 128; k++) {
-            unsigned lo = 0, hi = 0;
-#pragma GCC unroll 4
-            for (unsigned m = 0; m < 4; m++) {
-                uint32_t v = raw[j - 2 + m] ^ 0x80200u;
+            // Sum packed ADC pairs and I separately. Removing the entire
+            // I sum also removes carries into Q. Ignore the 12 spare bits.
+            unsigned lo = 0, both = 0;
+#pragma GCC unroll 6
+            for (unsigned m = 0; m < 6; m++) {
+                uint32_t v = (raw[j - 3 + m] & 0xfffffu) ^ 0x80200u;
                 lo += v & 1023;
-                hi += (v >> 10) & 1023;
+                both += v;
             }
-            int i = ((int)lo - 2048 + 1) >> 1;
-            int q = (2048 - (int)hi + 1) >> 1;
+            unsigned hi = (both - lo) >> 10;
+            int i = (((int)lo - 3072) * 21845 + 32768) >> 16;
+            int q = ((3072 - (int)hi) * 21845 + 32768) >> 16;
             j += 8;
             if (++phase == 3) {
                 phase = 0;
@@ -179,6 +214,7 @@ static void HOT demodulate(const msg3_window *in, int hz)
         // Reject per-symbol DC before the half-tone shift. Each estimate
         // spans exactly one FFT, keeping a transient local to that symbol.
         int si = 0, sq = 0;
+#pragma GCC unroll 4
         for (unsigned k = 0; k < 128; k++) {
             uint32_t v = in->iq[l][k];
             si += (int16_t)v;
@@ -299,6 +335,19 @@ static int HOT phase_turn(int residual)
     return (rehearsing || other > 1.15f * base) ? dir : 0;
 }
 
+// Match lroundf (nearest, ties away) without 708 out-of-line calls
+// into flash for each data block on the S31.
+static inline int round_llr(float x)
+{
+#if defined(__riscv_flen) && __riscv_flen >= 32
+    int y;
+    __asm__("fcvt.w.s %0, %1, rmm" : "=r"(y) : "f"(x));
+    return y;
+#else
+    return (int)lroundf(x);
+#endif
+}
+
 // 36-point inverse DFT split into 6 x 6. Normalisation is folded into
 // soft combining. The last UL symbol is an erasure in this short capture.
 static void HOT combine(int8_t *llr, const int16_t *map, unsigned count, int16_t *residual)
@@ -341,8 +390,9 @@ static void HOT combine(int8_t *llr, const int16_t *map, unsigned count, int16_t
             W.llr[(q > 0 ? q : -q) - 1] += q > 0 ? sum.i : -sum.i;
         }
     }
+#pragma GCC unroll 4
     for (unsigned i = 0; i < count; i++) {
-        int v = lroundf(W.llr[i] * (8.f / 4.24264069f));
+        int v = round_llr(W.llr[i] * (8.f / 4.24264069f));
         llr[i] = clip(v);
     }
 }
@@ -370,7 +420,7 @@ msg3_result HOT pusch_receive(const msg3_window *window, int hz, unsigned rv, in
     if (result.pilot_score < PUSCH_MIN_COHERENCE)
         return result;
     int8_t llr[252];
-    uint8_t bits[80];
+    _Alignas(4) uint8_t bits[80];
     combine(llr, soft_map, 252, &result.residual_hz);
     // One PID, NDI toggles only for a new transport block. Rate matching
     // changes on retransmission, so add soft bits in decoder order.
@@ -386,8 +436,7 @@ msg3_result HOT pusch_receive(const msg3_window *window, int hz, unsigned rv, in
     result.crc_ok = decode(history ? history : llr, bits, &result.iterations, 80);
     if (!result.crc_ok)
         return result;
-    for (int i = 0; i < 56; i++)
-        result.mac[i / 8] |= bits[i] << (7 - i % 8);
+    memcpy(result.mac, bits, 7);
     return result;
 }
 
@@ -407,8 +456,14 @@ msg3_result HOT data_receive(const msg3_window *window, int hz, unsigned rv, int
         return result;
     }
     int8_t llr[708];
-    uint8_t bits[232];
+    _Alignas(4) uint8_t bits[232];
     combine(llr, data_map, 708, &result.residual_hz);
+    // The equalizer normalizes amplitude even for a poorly correlated
+    // pilot pair. Limit that observation's weight in the HARQ sum so
+    // a cleaner retry can correct it. Keep the original first decode.
+    if (rv && result.pilot_score < 600)
+        for (int i = 0; i < 708; i++)
+            llr[i] /= 4;
     if (!rv)
         memcpy(history, llr, 708);
     else
@@ -417,9 +472,11 @@ msg3_result HOT data_receive(const msg3_window *window, int hz, unsigned rv, int
             history[j] = clip(history[j] + llr[i]);
         }
     result.crc_ok = decode(history, bits, &result.iterations, 232);
+    if (!rv && !result.crc_ok && result.pilot_score < 600)
+        for (int i = 0; i < 708; i++)
+            history[i] /= 4;
     if (result.crc_ok)
-        for (int i = 0; i < 208; i++)
-            result.mac[i / 8] |= bits[i] << (7 - i % 8);
+        memcpy(result.mac, bits, 26);
     return result;
 }
 

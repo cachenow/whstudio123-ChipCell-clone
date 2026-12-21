@@ -18,13 +18,17 @@ enum {
 typedef struct {
     uint32_t *a, *b;
     unsigned cached;
+    bool can_overlap, lead_pending;
     bool dirty_tail, dirty_phich, dirty_grant;
 } playback;
 int tx_hz(void);
 bool set_tx_hz(int hz);
 bool preload(playback *p, uint32_t *a, uint32_t *b);
+bool playback_cached(const playback *p);
 void render_pbch(unsigned sfn);
 void overlay(playback *p);
+void begin_si(playback *p);
+void finish_si(playback *p);
 void stage_base(playback *p, unsigned half);
 void stage_lead(playback *p, unsigned half);
 void restore_tail(playback *p, unsigned half);

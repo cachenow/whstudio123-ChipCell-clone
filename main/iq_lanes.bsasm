@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Preserve both ten-bit fields and insert six zeroes after each.
+# A six-sample unsigned sum then fits in each lane without a carry.
+cfg eof_on upstream
+cfg trailing_bytes 8
+cfg prefetch true
+loop:
+  set 0..9 0..9, set 16..25 10..19, write 32, read 32, jmp loop

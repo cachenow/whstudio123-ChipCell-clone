@@ -40,6 +40,9 @@ void fft128(const iq *in, iq *out)
         out[i] = add(a, b);
         out[i + 1] = sub(a, b);
     }
+    // Specialise the three radix-4 stages so the innermost strides
+    // and twiddle offsets are constants, including the final single pass.
+#pragma GCC unroll 3
     for (int s = 2; s < 128; s *= 4) {
         int step = 32 / s;
         for (int j = 0; j < s; j++) {

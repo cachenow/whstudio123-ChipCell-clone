@@ -3,12 +3,14 @@
 #include "fft128.h"
 #include <stdint.h>
 
-// Only the CPU0 radio worker owns this union. A PUSCH decode ends
-// before the next PRACH job can start.
+// The radio worker owns this union while busy. CPU1 may borrow it
+// for SF7 DMA after acquiring idle and before releasing the next job.
+// The PBCH renderer runs independently and never touches these bytes.
 typedef struct {
     int16_t a[8];
 } path;
 typedef union {
+    uint32_t dma_words[2048];
     iq prach[1024];
     struct {
         iq grid[13][36];

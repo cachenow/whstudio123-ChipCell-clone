@@ -22,7 +22,7 @@ static void select_rx(const chipcell_rf_profile_t *p, unsigned gain)
     REG_WRITE(0x20100890, state | p->rx_request);
 }
 
-static bool IRAM_ATTR adc_window(unsigned when, bool rf, unsigned words, unsigned cap)
+static bool IRAM_ATTR adc_window(unsigned when, bool rf, unsigned words, unsigned cap, playback *si)
 {
     unsigned timeout = S31_CPU_NATIVE(words) + S31_CPU_US(14);
     uint32_t ctrl = 0;
@@ -54,6 +54,16 @@ static bool IRAM_ATTR adc_window(unsigned when, bool rf, unsigned words, unsigne
         REG_SET_BIT(RA_CTRL, BIT(19));
         REG_CLR_BIT(RA_CTRL, BIT(19));
         trigger_leave(mask);
+        if (si) {
+            finish_si(si);
+#if defined(CONFIG_CHIPCELL_IP)
+            if (CELL_VERBOSE) {
+                unsigned spent = esp_cpu_get_cycle_count() - start;
+                if (spent > ra.wrap_peak)
+                    ra.wrap_peak = spent;
+            }
+#endif
+        }
         do {
             count = REG_READ(RA_MODE) & 0x1ffffu;
         } while (count < words && esp_cpu_get_cycle_count() - start < timeout);
@@ -62,6 +72,8 @@ static bool IRAM_ATTR adc_window(unsigned when, bool rf, unsigned words, unsigne
         __asm__ volatile("fence" ::: "memory");
     } else {
         trigger_leave(mask);
+        if (si)
+            finish_si(si);
         while (esp_cpu_get_cycle_count() - start < timeout) {
         }
         count = words;
@@ -118,7 +130,7 @@ static bool listen_sf3(playback *p, const chipcell_rf_profile_t *profile, unsign
     for (unsigned i = 0; i < RA_GUARD; i++)
         b[RA_CAP + i] = sentinel;
     *reason = "prach_adc";
-    if (!adc_window(target, rf, RA_WORDS, RA_CAP))
+    if (!adc_window(target, rf, RA_WORDS, RA_CAP, NULL))
         return false;
     unsigned begin = esp_cpu_get_cycle_count();
     if (rf)
@@ -167,13 +179,29 @@ static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
         return SF7_MSG3;
     if (ra.ul_due && ra.ul_due == h)
         return SF7_UL;
+    if (ra.reject_due)
+        return SF7_NONE;
 #ifdef CONFIG_CHIPCELL_IP
+    // SF7 Msg3 with a C-RNTI CE needs a fresh DCI0 within 48 ms.
+    // Reserve a first attempt and a retry clear of the SI boundary.
+    if (ra.resume_due) {
+        if (h != ra.resume_due)
+            return SF7_NONE;
+        ra.resume_due = 0;
+        ra.reacquire = false;
+        if (ra.refresh)
+            ra.session_blocks = 0;
+        ra.resume_grants++;
+        if (!ra.session_blocks)
+            ra.direct++;
+        return SF7_GRANT;
+    }
     // Decide once per 80 ms period, after staging SIB2.
-    // If five complete periods have passed without a valid data TB,
+    // If one full period has passed without a valid data TB,
     // alternate normal grant periods with PRACH/RAR periods. Keep the
     // old context until a decoded replacement request. Never cancel HARQ.
     if (h % HALF_COUNT == 0) {
-        ra.reacquire = ra.refresh && !ra.reacquire && h - ra.last_ul_ok >= 5 * HALF_COUNT;
+        ra.reacquire = ra.refresh && !ra.reacquire && h - ra.last_ul_ok >= HALF_COUNT;
         ra.reacquire_cycles += ra.reacquire;
     }
     if (ra.reacquire && ra.refresh)
@@ -191,9 +219,8 @@ static enum sf7_kind sf7_plan(unsigned h, unsigned halves)
     }
 #ifdef CONFIG_CHIPCELL_IP
     // During an active session phase 15 may write an SF1 grant
-    // AFTER the SIB2 and PBCH in SF0 are staged. Never capture at
-    // phase 15. Reserve phase 1 for preparing TA when it is due.
-    // Bound the whole HARQ train to this next 80 ms period.
+    // AFTER the SIB2 and PBCH in SF0 are staged. Retries preempt
+    // this grant. Reserve phase 1 for preparing TA when it is due.
     bool early = ra.refresh && h % HALF_COUNT == 15 && h - ra.last_ul_ok < HALF_COUNT &&
                  ra.refresh != h + 3 && before_end(h + 5, halves);
     if (early && !ra.msg3_due && !ra.sr_until && !ra.ul_due && !ra.setup_due &&
@@ -248,6 +275,8 @@ static bool listen_sf7(playback *p, const chipcell_rf_profile_t *profile, unsign
     unsigned target = at + S31_CPU_US(MSG3_START_US);
     if (__atomic_load_n(&ra.busy, __ATOMIC_ACQUIRE) ||
         (int32_t)(target - esp_cpu_get_cycle_count()) < (int)S31_CPU_US(150)) {
+        if (p->lead_pending)
+            finish_si(p);
         if (kind == SF7_SR)
             ra.sr_missed++;
         else if (kind == SF7_UL)
@@ -257,9 +286,10 @@ static bool listen_sf7(playback *p, const chipcell_rf_profile_t *profile, unsign
         return true;
     }
 #if defined(CONFIG_CHIPCELL_IP) && defined(CONFIG_SPIRAM)
-    // TDD1, same PID. Keep h+2 (new SF7) and h+4 (retry) free of
-    // phase 15. At phase 11 the next SF7 would lack a retry window.
-    if (kind == SF7_UL && ra.refresh && !ra.reacquire && h % HALF_COUNT <= 9 &&
+    // TDD1, same PID. A grant at phase 11 needs the split SI path
+    // for a possible retry at 15. Keep 15 reserved for retries.
+    unsigned last = p->can_overlap ? 11 : 9;
+    if (kind == SF7_UL && ra.refresh && !ra.reacquire && h % HALF_COUNT <= last &&
         before_end(h + 5, ra.run_end) && (int32_t)(target - esp_cpu_get_cycle_count()) > (int)S31_CPU_US(480) &&
         prepare_continuation(!ra.ndi))
         ra.chain_at = h;
@@ -279,7 +309,7 @@ static bool listen_sf7(playback *p, const chipcell_rf_profile_t *profile, unsign
     for (unsigned i = 0; i < RA_GUARD; i++)
         b[CAP + i] = sentinel;
     *reason = "sf7_adc";
-    if (!adc_window(target, rf, MSG3_WORDS, CAP))
+    if (!adc_window(target, rf, MSG3_WORDS, CAP, p->lead_pending ? p : NULL))
         return false;
     unsigned start = esp_cpu_get_cycle_count();
     if (rf)
@@ -322,7 +352,22 @@ static bool listen_sf7(playback *p, const chipcell_rf_profile_t *profile, unsign
 #ifdef CONFIG_CHIPCELL_IP
     ra.job_data = ra.data_due;
 #endif
+#ifdef CONFIG_CHIPCELL_IQ_PIPE
+    unsigned ticks = CELL_VERBOSE ? esp_cpu_get_cycle_count() : 0;
+    bool piped = iq_pipe_collect(&capture.msg3, p->b, ra.lag16);
+    if (!piped)
+        msg3_collect(&capture.msg3, b, ra.lag16);
+    if (CELL_VERBOSE) {
+        ticks = esp_cpu_get_cycle_count() - ticks;
+        ra.piped += piped;
+        ra.scalar += !piped;
+        ra.collect_ticks += ticks;
+        if (ticks > ra.collect_peak)
+            ra.collect_peak = ticks;
+    }
+#else
     msg3_collect(&capture.msg3, b, ra.lag16);
+#endif
     // CPU0 only reads capture.msg3. CPU1 may restore bank B concurrently.
     ra.feedback_submit = esp_cpu_get_cycle_count();
     __atomic_store_n(&ra.busy, 1, __ATOMIC_RELEASE);
@@ -355,10 +400,21 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
     unsigned budget = start - ra.feedback_submit;
     if (!ra.feedback_budget_min || budget < ra.feedback_budget_min)
         ra.feedback_budget_min = budget;
-    // Bits 31..3 identify the capture. Bit 0 = CRC, bit 1 = setup or
-    // another uplink grant, bit 2 = final cumulative RLC acknowledgement.
+    // Bits 31..3 identify the capture. Bit 0 = CRC. For data,
+    // bit 1 requests a grant and bit 2 a cumulative RLC ACK. For Msg3
+    // the two bits instead select one mutually exclusive msg3_action.
+    uint32_t check_us = CELL_VERBOSE ? (uint32_t)esp_timer_get_time() : 0;
     unsigned decision = __atomic_load_n(&ra.feedback, __ATOMIC_ACQUIRE);
     bool ready = (decision >> 3) == (h & (UINT32_MAX >> 3));
+    if (CELL_VERBOSE && ready) {
+        // Modulo subtraction spans a timer wrap. Count missing epochs
+        // separately in phich_late, never reuse a stale timestamp.
+        int margin = (int32_t)(check_us - ra.decision_us);
+        if (!ra.margin_count || margin < ra.margin_min_us)
+            ra.margin_min_us = margin;
+        ra.margin_count++;
+        ra.margin_under_100 += margin < 100;
+    }
     bool ack = ready && (decision & 1);
 #if defined(CONFIG_CHIPCELL_IP) && defined(CONFIG_SPIRAM)
     bool chain = connected && ack && (decision & 2) && ra.chain_at == h && ra.session_blocks < 512;
@@ -385,15 +441,32 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
         // 376 grants for a 1500-byte SDU, plus room for MAC CEs.
         if (ra.refresh)
             grant_limit = 512;
-        if (ra.refresh && ack)
+        if (ra.refresh && ack) {
+            if (CELL_VERBOSE && ra.last_data_ack) {
+                unsigned gap = h - ra.last_data_ack;
+                ra.long_gaps += gap >= 2 * HALF_COUNT;
+                if (gap > ra.longest_gap)
+                    ra.longest_gap = gap;
+            }
+            ra.last_data_ack = h;
             ra.last_ul_ok = h;
+        }
+        if (CELL_VERBOSE && ra.refresh && h % HALF_COUNT == HALF_COUNT - 1) {
+            ra.wrap_windows++;
+            ra.wrap_ack += ack;
+        }
 #endif
         ra.ul_ack += ack;
         ra.ul_nack += !ack;
         if (!ack) {
-            // A NACK retransmits at SF7 ten ms later. Never promise an
-            // ADC window during the full SIB2 restage or beyond playback.
-            if (ready && ra.round < 3 && (h + 2) % HALF_COUNT != 15 && before_end(h + 3, halves)) {
+            // The same PID retries ten ms later. At wrap only a cached
+            // data session may overlap SI with ADC. Protect the TA job.
+            bool available = (h + 2) % HALF_COUNT != 15;
+#ifdef CONFIG_CHIPCELL_IP
+            available |= ra.refresh && p->can_overlap && !ra.reacquire;
+            available &= !ra.refresh || ra.refresh != h + 3;
+#endif
+            if (ready && ra.round < 3 && available && before_end(h + 3, halves)) {
                 ra.round++;
                 ra.ul_due = h + 2;
                 ra.retries++;
@@ -405,6 +478,9 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
             return;
 #endif
         else if (decision & 4) {
+#ifdef CONFIG_CHIPCELL_IP
+            ra.setup_wait_until = 0;
+#endif
             // SF4 only in odd frames. Even frames need their full lead.
             unsigned due = h + (h % 4 == 1 ? 1 : 3);
             if (before_end(due, halves))
@@ -419,17 +495,39 @@ static void IRAM_ATTR feedback_after_sf9(playback *p, unsigned h, bool connected
     }
     ra.phich_ack += ack;
     ra.phich_nack += !ack;
-    if (ack && (decision & 2)) {
+    unsigned action = decision & 6u;
+    bool retry_msg3 = !ra.refresh;
+#ifdef CONFIG_CHIPCELL_IP
+    retry_msg3 |= ra.reacquire;
+    // A C-RNTI CE also occurs after Setup but before SetupComplete.
+    // Only resume a live transaction. Without a bearer schedule the
+    // small SRB grant and keep the existing RLC reassembly.
+    bool waiting = ra.setup_wait_until && before_end(h, ra.setup_wait_until);
+    if (ack && action == MSG3_RESUME && (ra.refresh || waiting)) {
+        unsigned due = h + 2;
+        if (due % HALF_COUNT > 9)
+            due += HALF_COUNT + 1 - due % HALF_COUNT;
+        if (before_end(due + 5, halves))
+            ra.resume_due = due;
+        return;
+    }
+#endif
+    if (ack && action == MSG3_REJECT) {
+        // Reserve the same SF4 as Setup, without starting SetupComplete
+        // grants or resetting the old context on an unverified request.
+        ra.reject_due = ra.setup_due = h + (h % 4 == 1 ? 1 : 3);
+    } else if (ack && action == MSG3_SETUP) {
         ra.refresh = 0;
 #ifdef CONFIG_CHIPCELL_IP
         ra.reacquire = false;
+        ra.setup_wait_until = 0;
         ra.pending = false;
 #endif
         // A retry can move us into an odd frame. Use the next odd SF4
         // for Msg4, leaving the lead of every even frame undisturbed.
         ra.setup_due = h + (h % 4 == 1 ? 1 : 3);
     } else if (!ack && ready && ra.msg3_round < 3 && (h + 2) % HALF_COUNT != 15 &&
-               before_end(h + 6, halves) && !ra.refresh) {
+               before_end(h + 6, halves) && retry_msg3) {
         // SIB2 maxHARQ-Msg3Tx=4. TDD1 SF7 is repeated every 10 ms.
         ra.msg3_round++;
         ra.msg3_retries++;
@@ -469,7 +567,7 @@ static bool stage_setup(playback *p, unsigned h, unsigned at, bool status)
 // remains valid until CPU0 publishes a positive result for this very half.
 static bool stage_response(playback *p, unsigned half, unsigned at)
 {
-    if (!rar_opportunity(half) || ra.setup_guard == half)
+    if (!response_slot(half) || ra.setup_guard == half || ra.response_due != half)
         return false;
     ra.planned++;
     // Leave 180 us for a full bank restore in case the mix runs long.
@@ -545,14 +643,22 @@ static bool ra_finish(bool rf)
     CELL_DETAIL("LINK direct=%u refresh=%u skipped=%u active=%u\n", ra.direct, ra.advances, ra.ta_skip,
            cell.ctx.stage == EPS_REGISTERED);
 #ifdef CONFIG_CHIPCELL_IP
-    CELL_DETAIL("REACQUIRE cycles=%u windows=%u last_ul_ok=%u\n", ra.reacquire_cycles,
-           ra.reacquire_windows, ra.last_ul_ok);
-    CELL_DETAIL("DATA_DL after_ul=%u render_max_cycles=%u\n", ra.with_ul, ra.render_data_max);
+    CELL_DETAIL("REACQUIRE cycles=%u windows=%u last_ul_ok=%u crnti_grants=%u\n", ra.reacquire_cycles,
+           ra.reacquire_windows, ra.last_ul_ok, ra.resume_grants);
+    CELL_DETAIL("UL_GAP ge_160ms=%u max_halves=%u last_ack=%u\n",
+                ra.long_gaps, ra.longest_gap, ra.last_data_ack);
+    CELL_DETAIL("DATA_DL after_ul=%u render_max_cycles=%u render_mean_cycles=%u renders=%u "
+                "busy=%u unready=%u stage_late=%u\n", ra.with_ul, ra.render_data_max,
+                ra.render_count ? (unsigned)(ra.render_cycles / ra.render_count) : 0, ra.render_count,
+                ra.data_busy, ra.data_unready, ra.data_deferred - ra.data_busy - ra.data_unready);
+    CELL_DETAIL("SF4 even_played=%u even_fill_max_cycles=%u\n", ra.even_played, ra.even_fill_max);
     if (rf)
         printf("UE_UL valid_mac=%u drb=%u srb=%u invalid_mac=%u ip=%u invalid_drb=%u gaps=%u drops=%u\n",
                ra.valid_mac, ra.drb_mac, ra.srb_mac, ra.bad_mac, drb_stats.up,
                drb_stats.invalid, drb_stats.gaps, drb_stats.dropped);
     CELL_DETAIL("DATA_UL first_crc=%u first_seen=%u\n", ra.first_crc, ra.first_seen);
+    CELL_DETAIL("UL_WRAP windows=%u ack=%u finish_max_cycles=%u followups=%u\n",
+                ra.wrap_windows, ra.wrap_ack, ra.wrap_peak, ra.followups);
     CELL_DETAIL("UL_CHAIN grants=%u commit_max_cycles=%u\n", ra.chained, ra.chain_max);
     CELL_DETAIL("RX_TRACK peak_hz=%u final_hz=%d\n", ra.rx_peak, ra.rx_trim);
     CELL_DETAIL("RX_PHASE outside_1khz=%u crc=%u\n", ra.rx_turns, ra.rx_turn_crc);
@@ -564,8 +670,13 @@ static bool ra_finish(bool rf)
     service_attempts = service_valid = service_restored = 0;
     eps_wipe(&registration, sizeof registration);
     reset_link();
-    CELL_DETAIL("RRC_REEST config=%u handover=%u other=%u spare=%u\n",
-           ra.reest[0], ra.reest[1], ra.reest[2], ra.reest[3]);
+    CELL_DETAIL("RRC_REEST config=%u handover=%u other=%u spare=%u reject_played=%u\n",
+           ra.reest[0], ra.reest[1], ra.reest[2], ra.reest[3], ra.rejects_played);
+#ifdef CONFIG_CHIPCELL_IQ_PIPE
+    unsigned count = ra.piped + ra.scalar;
+    CELL_DETAIL("IQ_RX piped=%u scalar=%u avg_cycles=%u max_cycles=%u\n", ra.piped, ra.scalar,
+                count ? (unsigned)(ra.collect_ticks / count) : 0, ra.collect_peak);
+#endif
     CELL_DETAIL("MSG3_HARQ retries=%u recovered=%u\n", ra.msg3_retries, ra.msg3_recovered);
     CELL_DETAIL("MSG3 rf=%u captures=%u missed=%u analyzed=%u dmrs=%u crc=%u requests=%u max_iter=%u "
            "collect_max_cycles=%u dsp_max_cycles=%u last_half=%u last_cause=%u\n",
@@ -573,6 +684,8 @@ static bool ra_finish(bool rf)
            ra.msg3_iters, ra.msg3_collect_max, ra.msg3_max, ra.last_request_half, ra.last_cause);
     CELL_DETAIL("RAR rf=%u slots=%u late=%u aborted=%u played=%u render_max_cycles=%u mix_max_cycles=%u\n", rf,
            ra.planned, ra.late, ra.aborted, ra.played, ra.render_max, ra.mix_max);
+    CELL_DETAIL("FEEDBACK rf=%u matched=%u min_us=%d under_100us=%u\n",
+                rf, ra.margin_count, ra.margin_min_us, ra.margin_under_100);
     CELL_DETAIL("MSG4 rf=%u ack=%u nack=%u feedback_late=%u feedback_max_cycles=%u budget_min_cycles=%u played=%u "
            "late=%u "
            "aborted=%u render_max_cycles=%u mix_max_cycles=%u\n",
