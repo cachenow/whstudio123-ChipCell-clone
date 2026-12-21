@@ -16,7 +16,7 @@ The [original screenshot](docs/figures/vivo-s17t-lte.png) shows the phone's buil
 1. **A single-chip LTE base station.** One ESP32-S31 handles radio timing, baseband processing, subscriber authentication and IP traffic for a commercial phone. The demo needs no external SDR or separate core network. [Architecture](docs/architecture.md) · [Phone tests](docs/results.md)
 2. **Reverse engineering the ESP32-S31 TX RC filter.** We identified the register pair and mode bit that govern transmit bandwidth, then measured 17 settings in each of two modes. [Register map, analyzer traces and data](docs/esp32s31-rc-filter.md)
 
-The demo serves one phone and a local page. A “no internet” warning is expected. **Connectivity is intermittent.** The phone lost service in both [ten-minute tests](docs/results.md).
+One phone can load a local page. A “no internet” warning is expected. In a shielded [ten-minute run](docs/results.md), the phone received **59 of 60 pages**. One connection timed out.
 
 [Get started](docs/getting-started.md) · [Set up a test SIM](docs/usim.md) · [Change settings](docs/settings.md) · [Results](docs/results.md) · [Roadmap](ROADMAP.md)
 
@@ -78,11 +78,11 @@ One vivo S17t in a shielded setup, **ESP32-S31 at 320 MHz · Band 41 · 2500 MHz
 | Test | Measurement | Result |
 | --- | --- | --- |
 | Browser · 60 s | Built-in vivo browser | The page rendered in one run. A preceding run timed out after registration. |
-| Earlier local page test · 60 s | Protected registration and HTTP | One attach. **8/8** ordinary GETs and **4/4** split requests returned the exact 166-byte body. |
-| Same run | Ordinary GET latency | **357 ms** median, 336–422 ms including TCP setup and ADB. |
-| Same run | Uplink data CRC on first transmission | **96.5%** passed (2,286/2,368), excluding retries. |
-| Same run | Board timing | **12,000/12,000** half-frames played. Maximum measured delay to the PLAY register write was **0.42 µs**. |
-| Continuity · 10 min target | Phone registration and data | **Failed.** The earlier build stayed in service for about **235 s** and returned 23 pages. The repeat stayed in service for about **45 s** and returned none. |
+| Default firmware · 60 s | Local HTTP | **14/14** exact replies, including eight ordinary GETs, four split GETs, HEAD and 404. |
+| Same run | Ordinary GET latency | **381 ms** median, 334–647 ms including TCP setup and ADB. |
+| Same run | Board timing | **12,000/12,000** half-frames played, no PRACH skips, one bearer restoration. |
+| Local page · 10 min | Phone delivery | **59/60** verified, one connection timeout. Successful requests took **357 ms** median and **475 ms** P95. |
+| Same run | Radio and phone | **120,000/120,000** half-frames, zero PRACH skips. LTE data was connected at 596 consecutive phone samples spanning **594.95 s**. Three bearer restorations. |
 | Ethernet forwarding · 2 × 60 s | 4 KiB downloads from a wired PC | **7/8** verified. Median successful time **1.936 s**. Goodput across all eight requests was **489 B/s** including the timeout. |
 
 [Methods, reproduction steps and failure timeline](docs/results.md) · [Roadmap](ROADMAP.md)

@@ -2,7 +2,7 @@
 
 **English** · [简体中文](ROADMAP.zh-CN.md) · [ChipCell home](README.md)
 
-The next milestone is a second person reproducing the phone demo from a clean checkout. A short phone test succeeded. The ten-minute check lost service. These are proposed tests, with no release dates.
+The next milestone is a second person reproducing the phone demo from a clean checkout. The latest ten-minute run delivered 59 of 60 pages. The following tests have no release dates.
 
 ## Demonstrated
 
@@ -18,7 +18,7 @@ See [measurements and limitations](docs/results.md) for the conditions of each r
 
 - [ ] **First run.** From a clean checkout on a second board, verify automatic reference search, calibration and broadcast, protected registration and the exact page body. Record the board variant, SDK revision and build options.
 - [ ] **Repeatability.** Try ten cold starts. Report calibration successes, registrations, successful first GETs and elapsed time for each stage. Include failed runs.
-- [ ] **Continuity.** Investigate [HTTP timeouts while still registered and reset cause 26](docs/results.md). Capture the faulting instruction before reset. Require a 10-minute run with all 60 requests verified, uninterrupted service after attach and a complete playback report.
+- [ ] **Continuity.** Trace the [remaining connection timeout](docs/results.md) across TCP setup and bearer recovery. Require 60/60 correct pages in ten minutes, continuous service after registration and a complete playback report. Capture the faulting instruction if reset 26 recurs.
 
 ## Experiments · unverified
 

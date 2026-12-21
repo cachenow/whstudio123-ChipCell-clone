@@ -8,6 +8,25 @@ A complete response on the handset demonstrates end-to-end delivery. A playback 
 
 The tests below used an ESP32-S31 N16R16 at 320 MHz and one vivo S17t with a test USIM. The setup was shielded. Wi-Fi and Ethernet were off. The cell was B41 at 2500 MHz, 5 MHz TDD, PCI 42. All times start at `event=on_air` unless stated otherwise.
 
+### Default image · 60 seconds
+
+We built the default firmware from a clean source archive with ESP-IDF, then wrote and verified the application partition on the provisioned board. We kept the existing bootloader, partition table and subscriber data. The board measured PCI 186 at 2330 MHz, applied +10,800 Hz and reported the bearer ready 3.2 s after broadcast started. The phone first reported connected at 4.093 s.
+
+We checked **14/14** replies byte for byte. Eight ordinary GETs took 334–647 ms (median 381 ms). Four split GETs with a one-second pause and a 600-character field value, one HEAD and one 404 also passed. Playback completed 12,000/12,000 half-frames, with one bearer restoration, no PRACH skips, no HTTP header timeouts and no gateway drops. The board reported `tx_complete rf=off`.
+
+### Ten-minute result after the HTTP fix
+
+Firmware `45eb646` used the default configuration with only `CONFIG_CHIPCELL_LAB_SECONDS=600` changed. It measured a fresh 2330 MHz reference (PCI 186) and applied +10,600 Hz at 2500 MHz.
+
+| Check | Observed |
+| --- | --- |
+| Handset | **59/60** complete HTTP responses. For successes, 313–578 ms including TCP setup and ADB, median 357 ms, P95 475 ms. |
+| Exception | At 447 s the phone's TCP client reported `nc: Timeout` after 4.133 s. The next check at 457 s succeeded. The server saw 59 complete GET headers. No empty successful client exits. |
+| Continuity | 596 consecutive LTE data samples from 4.466 to 599.414 s, with at most 1.127 s between samples. Three bearer restorations. Short disruptions can fall between samples. |
+| Firmware | 120,000/120,000 half-frames, zero PRACH skips, zero gateway drops, no unexpected reset, `tx_complete rf=off`. |
+
+**The 60/60 target remains open.** The same phone returned 53/60 in the preceding run. The reference and propagation conditions can vary between runs, so the difference cannot be attributed entirely to one change.
+
 ### What changed
 
 - **Reset during TCP setup.** A diagnostic build of the earlier code reset during the first GET. The recorded PC was in the ROM reset routine. The ROM path used when opening TCP connections reads a stack guard in bank B, which becomes inaccessible when the radio owns it. This is a plausible trigger. We could not recover the original fault stack. The [new TCP path](../main/lwip_isn.c) uses lwIP’s software implementation. With RF off, 100,000 calls to the sequence number hook completed alongside 9,684 bank switches. This test exercised the hook only.
