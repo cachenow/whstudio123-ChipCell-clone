@@ -53,7 +53,12 @@ static err_t finish(client *c, const char *response, unsigned len)
     tcp_err(pcb, NULL);
     tcp_arg(pcb, NULL);
     c->pcb = NULL;
-    return tcp_close(pcb) == ERR_OK ? ERR_OK : cancel(pcb);
+    // A client may half-close with its last request bytes. In CLOSE_WAIT
+    // lwIP charges FIN one byte of receive window until this callback
+    // returns. All payload was credited by tcp_recved() already. The
+    // normal close would mistake that FIN for unread data and send RST.
+    err_t err = len && pcb->state == CLOSE_WAIT ? tcp_close_ext(pcb, 0) : tcp_close(pcb);
+    return err == ERR_OK ? ERR_OK : cancel(pcb);
 }
 
 static err_t receive(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
