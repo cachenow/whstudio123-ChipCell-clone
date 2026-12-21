@@ -9,10 +9,17 @@
 // pointers to this immutable string until every byte is acknowledged.
 #define BODY "<!doctype html><meta name=viewport content=\"width=device-width\">" \
              "<title>ChipCell</title><h1>Welcome to ChipCell.</h1>" \
-             "<p>This page came over LTE from one ESP32-S31.</p>"
+             "<p>This page came over LTE from one ESP32-S31.</p>" \
+             "<svg width=112 height=112 viewBox='0 0 64 64' role=img aria-label=ChipCell>" \
+             "<path stroke='#030d3b' stroke-width='6' stroke-linecap='round' d='M20 6v52M32 6v52M44 6v52M5 20h54M5 32h54M5 44h54'/>" \
+             "<rect x='8' y='9' width='48' height='46' rx='8' fill='#030d3b'/>" \
+             "<path fill='white' d='M45 17l-4 4H26l-6 6v10l6 6h15l4 4-4 4H23L12 40V24l11-11h18z'/>" \
+             "<circle cx='33' cy='32' r='4' fill='#34f7ad'/>" \
+             "<path stroke='#34f7ad' stroke-width='4' fill='none' d='M39 25a9 9 0 0 1 0 14M45 21a15 15 0 0 1 0 22'/>" \
+             "</svg>"
 #define OK "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\n" \
-           "Content-Length: 166\r\nConnection: close\r\n\r\n"
-_Static_assert(sizeof(BODY) - 1 == 166, "Update HTTP Content-Length");
+           "Content-Length: 660\r\nConnection: close\r\n\r\n"
+_Static_assert(sizeof(BODY) - 1 == 660, "Update HTTP Content-Length");
 static const char page[] = OK BODY;
 static const char missing[] = "HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\n\r\n";
 static const char bad[] = "HTTP/1.0 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
