@@ -75,6 +75,7 @@ python -m serial.tools.miniterm /dev/ttyACM0 115200
 | `warmup_failed` 或 `timing_failed` | 最后一条 `PLAY` 的 `reason`、320 MHz 双核配置与 PSRAM |
 | `EPS vectors=0` | 核对测试卡配置、NVS 和序列号。不要用旧镜像覆盖计数器 |
 | `registered=0` | 依次查看 `PRACH`、`RAR`、`MSG3` 和 `EPS_REPORT` |
+| `PRACH_TIMING` | `waits` 为等待次数，`max_cycles` 为最长等待。若跳过采集，`busy` 表示到截止时缓冲仍被占用，`late` 表示已空闲但准备时间不足。 |
 | 手机已注册但页面打不开 | 核对蜂窝数据、APN、HTTP 协议和以太网开关。检查 `HTTP get`、`GATEWAY` 和 `restored` |
 | `tx_complete rf=off` | 本次广播已结束。播放完成不代表手机已收到数据 |
 

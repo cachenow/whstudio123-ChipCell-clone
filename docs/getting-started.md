@@ -75,6 +75,7 @@ Look at the last stage in the [serial guide](../README.md). A `scan_failed` line
 | `warmup_failed` or `timing_failed` | Last `PLAY` reason, fixed dual-core 320 MHz setup and PSRAM |
 | `EPS vectors=0` | Test profile, NVS and next sequence number. Never restore an obsolete counter |
 | `registered=0` | Follow `PRACH`, `RAR`, `MSG3` and `EPS_REPORT` in order |
+| `PRACH_TIMING` | `waits` counts waits and `max_cycles` gives the longest one. For skipped captures, `busy` means the buffer was still owned at the cutoff and `late` means setup time ran out with the buffer free. |
 | Registered but the page fails | Check mobile data, APN, HTTP scheme and Ethernet setting. Inspect `HTTP get`, `GATEWAY` and `restored` |
 | `tx_complete rf=off` | The timed run ended. Playback alone cannot prove delivery |
 

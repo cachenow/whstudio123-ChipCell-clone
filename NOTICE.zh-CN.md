@@ -15,6 +15,7 @@ ChipCell 从作者的 babyLTE 实验仓库提交 `12fdb501db5fb23a827743861d267c
 - `main/waveform/dcch_sf4.h` 中的 144 位子帧 4 传输块基底和 NDI=0 控制数据，以及 `main/eps.c` 中的固定 RRC 编码，使用该版本的离线结果。设备使用 ESP-IDF PSA Crypto。仓库不提供用户密钥。
 - `main/waveform/data_sf7.h` 的用户数据授权、软比特映射和 `main/waveform/drb_sf4.h` 的 776 位下行编码基底由同一版本离线生成。下行覆盖 PRB 10～14。改变资源分配或传输块大小时，需要重建对应掩码和控制数据。
 - `main/waveform/ack_sf8.h` 是 PCI 42、资源 12 的 PUCCH 1a 子帧 8 参考模板，仅用于诊断。
+- [TCP 初始序号生成](main/lwip_isn.c)在构建时使用指定 ESP-IDF 的 lwIP 源文件 `contrib/addons/tcp_isn/tcp_isn.c` 和 `src/netif/ppp/polarssl/md5.c`。版权和许可见各自源文件。
 - 以太网转发版在构建目录内复制指定 ESP-IDF 版本的 lwIP NAPT 源文件，调整 TCP 映射刷新行为。副本保留上游版权及许可说明。
 - 以太网初始化基于作者对 YT8531 的实测。PHY 标识参考 [Linux Motorcomm 设备编号](https://github.com/torvalds/linux/blob/master/drivers/net/phy/motorcomm.c)。
 - [ESP-IDF](https://github.com/espressif/esp-idf/tree/624ded6069c4399e190d62b39ea67d2789ea496f) 及厂商 PHY 库属于外部构建依赖，各自的声明和条款单独适用。本源码仓库不附带 SDK、厂商库或固件二进制文件。
