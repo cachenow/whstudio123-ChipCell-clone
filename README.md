@@ -15,17 +15,18 @@
 
 [Quick start](docs/getting-started.md) · [Test SIM](docs/usim.md) · [Settings](docs/settings.md) · [Architecture](docs/architecture.md) · [Results](docs/results.md) · [RC filter](docs/esp32s31-rc-filter.md) · [Roadmap](ROADMAP.md)
 
-<p align="center"><a href="docs/figures/chipcell-vivo-s17t.jpg"><img src="docs/figures/chipcell-vivo-s17t.jpg" width="640" alt="ESP32-S31 development board beside a vivo S17t showing 4G and the browser greeting “Welcome to ChipCell.”"></a></p>
+<p align="center"><a href="docs/figures/chipcell-iphone-16.jpg"><img src="docs/figures/chipcell-iphone-16.jpg" width="720" alt="ESP32-S31 board beside an iPhone 16 showing LTE in the status bar and “Welcome to ChipCell.” with the ChipCell logo in Safari."></a></p>
 
-**vivo S17t · LTE Band 41 · 2500 MHz · 5 MHz TDD**<br>
-With Wi-Fi off and the Ethernet cable unplugged, the phone’s built-in browser loaded the [original 166-byte page](docs/results.md) over LTE from `http://172.16.0.1/`. [View the original phone screenshot](docs/figures/vivo-s17t-lte.png)
+**Tested on iPhone 16 and vivo S17t · LTE Band 41 · 2500 MHz · 5 MHz TDD**
+
+In separate shielded tests with Wi-Fi off, both phones registered with ChipCell over LTE and loaded `http://172.16.0.1/` from the ESP32-S31. The default demo serves only this local page. The iPhone 16 pictured above shows the current 660-byte page with the logo in Safari. The vivo S17t loaded the original 166-byte text-only page in its built-in browser.
+
+[vivo S17t photo](docs/figures/chipcell-vivo-s17t.jpg) · [vivo screenshot](docs/figures/vivo-s17t-lte.png) · [Results for both phones](docs/results.md)
 
 ## Key contributions
 
 1. **A single-chip LTE base station.** One ESP32-S31 handles radio timing, baseband processing, subscriber authentication and IP traffic for a commercial phone. The demo needs no external SDR or separate core network. [Architecture](docs/architecture.md) · [Phone tests](docs/results.md)
 2. **Reverse engineering the ESP32-S31 TX RC filter.** We identified the register pair and mode bit that govern transmit bandwidth, then measured 17 settings in each of two modes. [Register map, analyzer traces and data](docs/esp32s31-rc-filter.md)
-
-**An iPhone 16 also loaded the page.** Safari displayed the embedded ChipCell logo over LTE on Band 41 at 2500 MHz, 5 MHz TDD. The current page is 660 bytes of HTML and works locally without internet access. The photo and [ten-minute test](docs/results.md) used a vivo S17t with the original text-only page. It received **59 of 60 complete responses**. One connection timed out.
 
 [![One ESP32-S31 serves a phone over LTE. CPU1 handles radio timing, CPU0 processes the baseband and lwIP serves the page. The strip shows the ten TDD subframes.](docs/figures/architecture.svg)](docs/figures/architecture.svg)
 
@@ -80,10 +81,11 @@ With `state=no_reference` the board could not lock to a suitable reference and s
 
 ## Measured performance
 
-One vivo S17t in a shielded setup, **ESP32-S31 at 320 MHz · Band 41 · 2500 MHz · 5 MHz · 25 RB · TDD configuration 1**. The cell uses PCI 42, PLMN `00101` and IPv4 APN `babylte`. The local page, continuity and Ethernet tests ran separately.
+Separate shielded tests with each phone, **ESP32-S31 at 320 MHz · Band 41 · 2500 MHz · 5 MHz · 25 RB · TDD configuration 1**. The cell uses PCI 42, PLMN `00101` and IPv4 APN `babylte`. The first row covers the iPhone 16. All other measurements used the vivo S17t.
 
 | Test | Measurement | Result |
 | --- | --- | --- |
+| iPhone 16 · Safari | First GET after broadcast started | Registered at **7.6 s**. The board received the GET at **14.0 s**, including time for user input. A private tab displayed the page and logo. |
 | Browser · 60 s | Built-in vivo browser | The page rendered in one run. A preceding run timed out after registration. |
 | Earlier firmware · 60 s | Local HTTP | **14/14** exact replies, including eight ordinary GETs, four split GETs, HEAD and 404. |
 | Same run | Ordinary GET latency | **381 ms** median, 334–647 ms including TCP setup and ADB. |

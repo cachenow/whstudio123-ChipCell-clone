@@ -15,17 +15,18 @@
 
 [快速上手](docs/getting-started.zh-CN.md) · [写卡](docs/usim.zh-CN.md) · [配置](docs/settings.zh-CN.md) · [架构](docs/architecture.zh-CN.md) · [实测](docs/results.zh-CN.md) · [RC 滤波器](docs/esp32s31-rc-filter.zh-CN.md) · [路线图](ROADMAP.zh-CN.md)
 
-<p align="center"><a href="docs/figures/chipcell-vivo-s17t.jpg"><img src="docs/figures/chipcell-vivo-s17t.jpg" width="640" alt="ESP32-S31 开发板与 vivo S17t 同框，手机状态栏显示 4G，浏览器显示 Welcome to ChipCell."></a></p>
+<p align="center"><a href="docs/figures/chipcell-iphone-16.jpg"><img src="docs/figures/chipcell-iphone-16.jpg" width="720" alt="ESP32-S31 开发板与 iPhone 16 同框，状态栏显示 LTE，Safari 显示 Welcome to ChipCell. 和 ChipCell 标志。"></a></p>
 
-**vivo S17t · LTE B41 · 中心频率 2500 MHz · 带宽 5 MHz · TDD**<br>
-手机关闭 Wi-Fi，板子未接网线。vivo 自带浏览器通过 LTE 从 `http://172.16.0.1/` 加载了[早期 166 字节的网页](docs/results.zh-CN.md)。[查看手机原始截图](docs/figures/vivo-s17t-lte.png)
+**iPhone 16 和 vivo S17t 均已实测 · LTE B41 · 2500 MHz · 5 MHz TDD**
+
+两部手机分别在屏蔽环境中关闭 Wi-Fi，通过 LTE 注册到 ChipCell，并访问 ESP32-S31 提供的 `http://172.16.0.1/`。默认模式只提供本地网页。图中 iPhone 16 的 Safari 显示了带标志的新版网页（660 字节）。vivo S17t 的自带浏览器加载了早期纯文字版（166 字节）。
+
+[vivo S17t 实拍](docs/figures/chipcell-vivo-s17t.jpg) · [vivo 原始截图](docs/figures/vivo-s17t-lte.png) · [两款手机的实验记录](docs/results.zh-CN.md)
 
 ## 主要贡献
 
 1. **让商用手机接入单芯片 LTE 基站。** 一颗 ESP32-S31 独立完成射频收发、基带处理、用户鉴权和 IP 通信，无需外置 SDR 或独立核心网。[系统架构](docs/architecture.zh-CN.md) · [真机实测](docs/results.zh-CN.md)
 2. **逆向解析 ESP32-S31 发射侧 RC 滤波器。** 我们定位了控制发射带宽的一对寄存器和一个模式位，在宽、窄两种模式下各实测了 17 档配置。[寄存器配置、频谱仪原图与实测数据](docs/esp32s31-rc-filter.zh-CN.md)
-
-**iPhone 16 也已通过实测。** 在 B41、2500 MHz、5 MHz TDD 下，Safari 通过 LTE 显示了内嵌 ChipCell 标志的新版网页（正文 660 字节）。默认模式仅提供本地网页。上图和 [10 分钟连续测试](docs/results.zh-CN.md)均使用 vivo S17t 和早期纯文字版，60 次请求中 **59 次收到完整网页**，1 次超时。
 
 [![手机通过 LTE 访问同一颗 ESP32-S31 上的网页。CPU1 控制射频时序，CPU0 处理基带，lwIP 提供网页。底部为十个 TDD 子帧。](docs/figures/architecture.zh-CN.svg)](docs/figures/architecture.zh-CN.svg)
 
@@ -80,10 +81,11 @@ USB Serial/JTAG，115200。下表只列关键字。广播期间，首次到达�
 
 ## 性能实测
 
-屏蔽环境，单部 vivo S17t，**ESP32-S31 运行在 320 MHz · B41 · 2500 MHz · 5 MHz · 25 RB · TDD 配置 1**。小区使用 PCI 42、PLMN `00101` 和 IPv4 APN `babylte`。短测、长测和以太网转发分别进行。
+两款手机分别在屏蔽环境中测试，**ESP32-S31 运行在 320 MHz · B41 · 2500 MHz · 5 MHz · 25 RB · TDD 配置 1**。小区使用 PCI 42、PLMN `00101` 和 IPv4 APN `babylte`。除首行 iPhone 16 外，其余数据均来自 vivo S17t。
 
 | 实验 | 指标 | 实测结果 |
 | --- | --- | --- |
+| iPhone 16 · Safari | 从开播到首次 GET | 约 **7.6 秒**完成注册，约 **14.0 秒**收到 GET。无痕标签页显示网页和标志。时间包含用户操作。 |
 | 浏览器 · 60 秒 | vivo 自带浏览器 | 截图这轮正常显示网页，前一轮注册成功后加载超时。 |
 | 早期固件 · 60 秒 | 本地 HTTP | **14/14** 份响应逐字节一致，包括 8 次普通 GET、4 次分段 GET、HEAD 和 404。 |
 | 同一轮 | 普通 GET 耗时 | 中位数 **381 ms**，范围 334～647 ms，含 TCP 建连和 ADB 开销。 |
