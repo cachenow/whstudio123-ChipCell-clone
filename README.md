@@ -8,7 +8,8 @@
 
 > [!WARNING]
 > **RF transmission · Authorized, shielded labs only**
-> Flashing, power-up or reset can start transmission even without a test subscriber. **Close the RF enclosure and isolate the reference feed before connecting USB. Power off before opening it.**
+>
+> Flashing, power-up or reset can start transmission even without a test subscriber. **A responding phone can keep the board transmitting indefinitely.** Close the RF enclosure and isolate the reference feed before connecting USB. Power off before opening it.
 >
 > We tested in a controlled, RF-shielded environment. Follow local spectrum regulations, obtain any required authorization and prevent interference with other users.
 
@@ -17,14 +18,14 @@
 <p align="center"><a href="docs/figures/chipcell-vivo-s17t.jpg"><img src="docs/figures/chipcell-vivo-s17t.jpg" width="640" alt="ESP32-S31 development board beside a vivo S17t showing 4G and the browser greeting “Welcome to ChipCell.”"></a></p>
 
 **vivo S17t · LTE Band 41 · 2500 MHz · 5 MHz TDD**<br>
-With Wi-Fi off and the Ethernet cable unplugged, the phone’s built-in browser loaded the [166-byte page](docs/results.md) over LTE from `http://172.16.0.1/`. [View the original phone screenshot](docs/figures/vivo-s17t-lte.png)
+With Wi-Fi off and the Ethernet cable unplugged, the phone’s built-in browser loaded the [original 166-byte page](docs/results.md) over LTE from `http://172.16.0.1/`. [View the original phone screenshot](docs/figures/vivo-s17t-lte.png)
 
 ## Key contributions
 
 1. **A single-chip LTE base station.** One ESP32-S31 handles radio timing, baseband processing, subscriber authentication and IP traffic for a commercial phone. The demo needs no external SDR or separate core network. [Architecture](docs/architecture.md) · [Phone tests](docs/results.md)
 2. **Reverse engineering the ESP32-S31 TX RC filter.** We identified the register pair and mode bit that govern transmit bandwidth, then measured 17 settings in each of two modes. [Register map, analyzer traces and data](docs/esp32s31-rc-filter.md)
 
-One phone can load a local page. A “no internet” warning is expected. In a shielded [ten-minute run](docs/results.md), the phone received **59 of 60 pages**. One connection timed out.
+The current local page includes the ChipCell logo in 660 bytes of HTML. The photo and phone measurements used the original text-only page. The demo provides no internet access. In a shielded [ten-minute run](docs/results.md), the phone received **59 of 60 pages**. One connection timed out.
 
 [![One ESP32-S31 serves a phone over LTE. CPU1 handles radio timing, CPU0 processes the baseband and lwIP serves the page. The strip shows the ten TDD subframes.](docs/figures/architecture.svg)](docs/figures/architecture.svg)
 
@@ -45,7 +46,7 @@ That saves CPU time at the cost of throughput. A download can use only five of t
 Use an **ESP32-S31-Function-CoreBoard-1 (N16R16)**, a Band 41 phone and a [programmable test USIM](docs/usim.md). Supply an isolated LTE reference at 2330.0 or 2624.6 MHz inside the shielded setup.
 
 1. [Flash the firmware](docs/getting-started.md) and [provision the board once](docs/subscriber.md) with the test USIM’s credentials.
-2. On each normal power-up the S31 searches for a reference cell, calibrates, restarts once and broadcasts at 2500 MHz for **5 minutes**. The timer starts at broadcast and stops RF automatically. No serial commands are required.
+2. On each normal power-up the S31 searches for a reference cell, calibrates, restarts once and starts broadcasting at 2500 MHz. **Five minutes without a registered phone responding turns RF off.** Registration, service restoration and valid scheduled uplink replies restart the timer. No serial commands are required.
 3. Select the test SIM for mobile data and turn off Wi-Fi. Open **`http://172.16.0.1/`** when you see `event=bearer_ready`. Use automatic APN settings first. If the phone lacks a working profile, enter `babylte` (IPv4).
 
 Building from source? Activate the [pinned ESP-IDF](https://github.com/espressif/esp-idf/tree/624ded6069c4399e190d62b39ea67d2789ea496f) and run these commands in a clean project root. The defaults include phone access, authentication and the local page. No VM or Docker needed.
@@ -69,9 +70,11 @@ USB Serial/JTAG, 115200 baud. Look for these keywords. During the broadcast each
 | `phase=broadcast` → `event=on_air` | TX initialization started, then the board completed the first broadcast half-frame |
 | `event=connection_request` → `event=authenticated` → `event=registered` | Phone requested access, passed authentication and completed registration |
 | `event=bearer_ready` | The board data interface is ready. Open `http://172.16.0.1/` now |
+| `event=idle_timer_renewed` → `event=ue_reply` | The timer first restarted at registration or service restoration, then the phone answered a scheduled uplink grant |
+| `event=ipv4_up` | A complete IPv4 packet from the phone reached the gateway. It may be background traffic |
 | `event=http_syn` → `event=http_connected` → `event=http_get` | The board received a connection request on port 80, completed the TCP handshake and received a complete GET for the home page. Confirm delivery on the phone |
 | `event=port_443` | The phone tried port 443 on the board. Check the URL scheme. Only HTTP is available |
-| `state=tx_complete rf=off` | Timed broadcast ended and RF is off |
+| `state=tx_complete rf=off` | The idle timeout or fixed test duration elapsed and RF is off |
 
 With `state=no_reference` the board could not lock to a suitable reference and stops by default. See [troubleshooting](docs/getting-started.md) for other outcomes.
 

@@ -18,7 +18,9 @@ For a first run, keep **2500 MHz** and change only the page heading. Start with 
 | APN or IP | [main/eps.c](../main/eps.c) · `send_nas`, [gateway](../main/gateway.c), [bearer](../main/bearer.c), [IP filter](../main/ip_filter.h) | The APN `babylte` and UE address `172.16.0.2` are encoded in the default bearer message. Changing lengths affects its binary encoding. Keep addressing and filtering consistent. |
 | Band, PLMN, PCI, channel width or TDD pattern | [Waveform tables](../main/waveform/) and [firmware architecture](architecture.md) | The shipped tables and access timing implement one cell. A new profile requires regenerating and verifying the affected waveforms, signaling and timing. The offline generators are separate. |
 
-The default broadcast lasts **5 minutes (300 seconds)**. If you kept an older `sdkconfig`, select 300 seconds in the menu and rebuild. Set `CONFIG_CHIPCELL_LAB_SECONDS` to 60–3,600 in the ChipCell menu. Longer sessions have a [known stability issue](results.md). Keep `CONFIG_ETH_DMA_USE_PSRAM` off. Ethernet DMA in PSRAM caused a misaligned access in `Cache_WriteBack_Addr` during an RF run.
+The default **5 minutes (300 seconds)** is an idle timeout. With `CONFIG_CHIPCELL_EXTEND_ON_UE=y`, a registered UE can keep the transmitter on indefinitely. The timer resets on registration, service restoration or a scheduled uplink reply with valid CRC and MAC framing. Even a reply without user data counts. Random access preambles and downlink transmissions alone do not count. Disable this option for a fixed test duration (`timer=fixed`).
+
+If you kept an older `sdkconfig`, select 300 seconds in the menu and rebuild. Set `CONFIG_CHIPCELL_LAB_SECONDS` to 60–3,600 in the ChipCell menu. Longer sessions have a [known stability issue](results.md). Keep `CONFIG_ETH_DMA_USE_PSRAM` off. Ethernet DMA in PSRAM caused a misaligned access in `Cache_WriteBack_Addr` during an RF run.
 
 ## Example · move the center by 1 MHz within B41
 

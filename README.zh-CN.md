@@ -8,7 +8,8 @@
 
 > [!WARNING]
 > **无线电发射警告 · 仅限获准的射频屏蔽实验环境**
-> 烧写、上电或复位后，开发板可能自动发射，即使没有写入测试卡资料。**接 USB 前先闭合屏蔽箱并隔离参考通路，开箱前先断电。**
+>
+> 烧写、上电或复位后，开发板可能自动发射，即使没有写入测试卡资料。**手机持续回应时，开发板可一直发射。** 接 USB 前先闭合屏蔽箱并隔离参考通路，开箱前先断电。
 >
 > 我们在受控的屏蔽环境中完成了测试。请遵守当地无线电管理法规，取得所需许可，合理使用频谱，避免干扰其他用户。
 
@@ -17,14 +18,14 @@
 <p align="center"><a href="docs/figures/chipcell-vivo-s17t.jpg"><img src="docs/figures/chipcell-vivo-s17t.jpg" width="640" alt="ESP32-S31 开发板与 vivo S17t 同框，手机状态栏显示 4G，浏览器显示 Welcome to ChipCell."></a></p>
 
 **vivo S17t · LTE B41 · 中心频率 2500 MHz · 带宽 5 MHz · TDD**<br>
-手机关闭 Wi-Fi，板子未接网线。vivo 自带浏览器通过 LTE 从 `http://172.16.0.1/` 加载了 [166 字节的网页](docs/results.zh-CN.md)。[查看手机原始截图](docs/figures/vivo-s17t-lte.png)
+手机关闭 Wi-Fi，板子未接网线。vivo 自带浏览器通过 LTE 从 `http://172.16.0.1/` 加载了[早期 166 字节的网页](docs/results.zh-CN.md)。[查看手机原始截图](docs/figures/vivo-s17t-lte.png)
 
 ## 主要贡献
 
 1. **让商用手机接入单芯片 LTE 基站。** 一颗 ESP32-S31 独立完成射频收发、基带处理、用户鉴权和 IP 通信，无需外置 SDR 或独立核心网。[系统架构](docs/architecture.zh-CN.md) · [真机实测](docs/results.zh-CN.md)
 2. **逆向解析 ESP32-S31 发射侧 RC 滤波器。** 我们定位了控制发射带宽的一对寄存器和一个模式位，在宽、窄两种模式下各实测了 17 档配置。[寄存器配置、频谱仪原图与实测数据](docs/esp32s31-rc-filter.zh-CN.md)
 
-一次服务一部手机，默认只提供本地网页。手机提示“无法访问互联网”属正常现象。一次[屏蔽环境下的 10 分钟测试](docs/results.zh-CN.md)中，手机收到 **59/60 份完整网页**，另一次连接超时。
+当前网页把 ChipCell 标志嵌在 660 字节的 HTML 里。照片和手机测试使用早期纯文字版。默认只提供本地网页，不提供互联网接入。一次[屏蔽环境下的 10 分钟测试](docs/results.zh-CN.md)中，手机收到 **59/60 份完整网页**，另一次连接超时。
 
 [![手机通过 LTE 访问同一颗 ESP32-S31 上的网页。CPU1 控制射频时序，CPU0 处理基带，lwIP 提供网页。底部为十个 TDD 子帧。](docs/figures/architecture.zh-CN.svg)](docs/figures/architecture.zh-CN.svg)
 
@@ -45,7 +46,7 @@
 用 **ESP32-S31-Function-CoreBoard-1（N16R16）**、一部支持 B41 的手机和一张[可编程测试 USIM](docs/usim.zh-CN.md)。在屏蔽环境内提供隔离的 2330.0 或 2624.6 MHz LTE 参考信号。
 
 1. [烧写完整固件](docs/getting-started.zh-CN.md)，用同一份测试卡资料[配置板端用户](docs/subscriber.zh-CN.md)。板端只需配置一次。
-2. 每次正常上电，S31 自动搜索参考小区、校频、软重启一次，然后在 2500 MHz 广播 **5 分钟**。计时从开播开始，到时自动停发。无需串口命令。
+2. 每次正常上电，S31 自动搜索参考小区、校频、软重启一次，然后在 2500 MHz 开播。**连续 5 分钟没有已注册手机回应就自动停发。** 注册成功、承载恢复或收到有效的上行回应都会重新计时。无需串口命令。
 3. 手机选测试卡上网，关闭 Wi-Fi。看到 `event=bearer_ready` 后打开 **`http://172.16.0.1/`**。先使用自动 APN，手机缺少可用配置时再手填 `babylte`（IPv4）。
 
 想自己编译？加载[指定 ESP-IDF](https://github.com/espressif/esp-idf/tree/624ded6069c4399e190d62b39ea67d2789ea496f) 后在干净的工程根目录执行下面两条命令，默认包含手机接入、鉴权和本地网页。无需虚拟机或 Docker。
@@ -69,9 +70,11 @@ USB Serial/JTAG，115200。下表只列关键字。广播期间，首次到达�
 | `phase=broadcast` → `event=on_air` | 开始发射初始化，随后板端完成首个广播半帧 |
 | `event=connection_request` → `event=authenticated` → `event=registered` | 收到手机接入请求，鉴权通过，完成注册 |
 | `event=bearer_ready` | 板端数据接口就绪。现在打开 `http://172.16.0.1/` |
+| `event=idle_timer_renewed` → `event=ue_reply` | 注册或恢复后首次重新计时，随后收到手机对上行授权的有效回应 |
+| `event=ipv4_up` | 网关收到了手机发来的完整 IPv4 包，也可能是后台流量 |
 | `event=http_syn` → `event=http_connected` → `event=http_get` | 依次表示收到 80 端口建连请求、TCP 建连完成、收到完整的首页 GET。请在手机上确认页面显示 |
 | `event=port_443` | 手机尝试访问板端 443 端口。当前仅支持 HTTP，请检查网址前缀 |
-| `state=tx_complete rf=off` | 定时广播结束，射频已关闭 |
+| `state=tx_complete rf=off` | 空闲超时或固定时长测试结束，射频已关闭 |
 
 看到 `state=no_reference` 表示本次未取得合格参考，默认停止发射流程。其他情况见[故障排查](docs/getting-started.zh-CN.md)。
 

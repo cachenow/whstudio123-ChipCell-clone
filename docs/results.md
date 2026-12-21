@@ -4,6 +4,12 @@
 
 A complete response on the handset demonstrates end-to-end delivery. A playback counter measures local timing. Offline replay checks only the injected inputs. The runs below used different builds and should be evaluated separately.
 
+## iPhone 16 and the local page
+
+In a shielded five-minute run of `0142677` on B41 at 2500 MHz, the iPhone 16 authenticated and accepted the default bearer about 82 seconds after broadcast started. The phone showed LTE and reported that cellular data could not be activated with APN `babylte`. Playback completed 60,000/60,000 half-frames. No complete uplink IPv4 packet reached the gateway and no HTTP request arrived. The cause remains open.
+
+The phone measurements below used the original 166-byte HTML. The current page embeds an SVG logo and sends 660 bytes of plain HTML, 769 bytes including HTTP headers. A host lwIP loopback test verified all 54 two-part splits of a 55-byte request against this new response. Handset delivery of this version remains unverified.
+
 ## Investigating the resets and uplink stalls
 
 The tests below used an ESP32-S31 N16R16 at 320 MHz and one vivo S17t with a test USIM. The setup was shielded. Wi-Fi and Ethernet were off. The cell was B41 at 2500 MHz, 5 MHz TDD, PCI 42. All times start at `event=on_air` unless stated otherwise.
@@ -36,9 +42,9 @@ Firmware `45eb646` used the default configuration with only `CONFIG_CHIPCELL_LAB
 
 ### How to repeat the ten-minute test
 
-1. In the [build settings](settings.md) set `CONFIG_CHIPCELL_LAB_SECONDS=600`. Keep the default HTTP server, leave holdover off and follow the [setup instructions](getting-started.md).
+1. In the [build settings](settings.md) disable `CONFIG_CHIPCELL_EXTEND_ON_UE` and set `CONFIG_CHIPCELL_LAB_SECONDS=600`. Keep the default HTTP server, leave holdover off and follow the [setup instructions](getting-started.md).
 2. Use the first serial `event=on_air` as time zero. Disable airplane mode then. Keep Wi-Fi off. Once per second, record LTE, PLMN, PCI, channel, registration and data connection state. Sampling can miss short interruptions.
-3. At 7 s and every 10 s through 597 s, check that `172.16.0.1` routes from `172.16.0.2`. Count a missing route as a missed check. Otherwise open a new TCP connection for one GET. Compare the entire response including the 166-byte body. Count zero bytes, timeouts and mismatches separately. Latency includes ADB and TCP setup.
+3. At 7 s and every 10 s through 597 s, check that `172.16.0.1` routes from `172.16.0.2`. Count a missing route as a missed check. Otherwise open a new TCP connection for one GET. Compare the entire response against the selected build (166-byte body in this run, 660 today). Count zero bytes, timeouts and mismatches separately. Latency includes ADB and TCP setup.
 4. Require 60 correct replies, no observed loss of service after attachment, 120,000/120,000 half-frames and `tx_complete rf=off`. Record bearer restorations separately. A positive `HTTP get` counter only confirms receipt of headers.
 
 ### Engineering runs before the HTTP fix

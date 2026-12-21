@@ -53,7 +53,7 @@ python -m esptool --chip esp32s31 --port /dev/ttyACM0 --no-stub write-flash @fla
 python -m serial.tools.miniterm /dev/ttyACM0 115200
 ```
 
-[串口进度表](../README.zh-CN.md)列出整个流程。预热 10.24 秒，两个参考频点共用 8 秒搜索预算。校频成功后自动软重启一次，应用补偿并广播 5 分钟。计时从开播开始，无论手机是否注册，到时自动停发。默认未取得稳定参考就不发射。完成第一个广播半帧后提示 `event=on_air`。后续阶段首次到达时各提示一次，停发后汇总。两次事件之间串口安静是正常的。
+[串口进度表](../README.zh-CN.md)列出整个流程。预热 10.24 秒，两个参考频点共用 8 秒搜索预算。校频成功后自动软重启一次，应用补偿并开始空闲计时。`timer=idle` 时，注册、承载恢复或有效上行回应都会重新计时 5 分钟。**手机持续回应时可能一直发射，开箱前先断电。** 默认未取得稳定参考就不发射。完成第一个广播半帧后提示 `event=on_air`。后续阶段首次到达时各提示一次，停发后汇总。两次事件之间串口安静是正常的。
 
 ### 打开网页
 
@@ -79,6 +79,7 @@ python -m serial.tools.miniterm /dev/ttyACM0 115200
 | `EPS vectors=0` | 核对测试卡配置、NVS 和序列号。不要用旧镜像覆盖计数器 |
 | `registered=0` | 依次查看 `PRACH`、`RAR`、`MSG3` 和 `EPS_REPORT` |
 | `PRACH_TIMING` | `waits` 为等待次数，`max_cycles` 为最长等待。若跳过采集，`busy` 表示到截止时缓冲仍被占用，`late` 表示已空闲但准备时间不足。 |
+| iPhone 提示“未能激活蜂窝数据网” | 核对测试卡及 APN。`bearer_ready` 只表示板端就绪，手机可能仍无法使用蜂窝数据。分别查看 `ue_reply` 和 `ipv4_up`，见 [iPhone 实测](results.zh-CN.md) |
 | 已有 `bearer_ready` 但未见 `http_syn` | 确认使用本地网页模式，选测试卡上网并关闭 Wi-Fi。若看到 `port_443`，手动输入完整的 `http://172.16.0.1/`。再核对 APN |
 | 看到 `http_syn` 后没有 `http_connected` | 80 端口已收到连接请求，握手尚未完成。检查无线链路与承载恢复次数 |
 | 看到 `http_connected` 后没有 `http_get` | 查看浏览器是否请求根路径，检查 `HTTP` 的 `bad` 和 `timeout`。这些日志只报告每种事件首次发生的时刻 |
