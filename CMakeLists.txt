@@ -11,6 +11,30 @@ target_link_options(${CMAKE_PROJECT_NAME}.elf PRIVATE "-Wl,-T,${CMAKE_CURRENT_SO
 # unavailable during RF bank ownership. Keep startup on the ROM path.
 target_link_options(${CMAKE_PROJECT_NAME}.elf PRIVATE "-Wl,--wrap=esp_rom_get_cpu_ticks_per_us")
 
+if(CONFIG_CHIPCELL_IP)
+    # The S31 ROM stack guard lives in radio bank B. A TCP SYN may
+    # straddle a bank switch. Use upstream lwIP's identical ISN hook
+    # with its software backend, keeping IDF's per-boot initialization.
+    if(NOT CONFIG_LWIP_HOOK_TCP_ISN_DEFAULT OR CONFIG_LWIP_PPP_SUPPORT)
+        message(FATAL_ERROR "ChipCell requires the default TCP ISN hook and PPP disabled")
+    endif()
+    idf_component_get_property(lwip_lib lwip COMPONENT_LIB)
+    idf_component_get_property(lwip_dir lwip COMPONENT_DIR)
+    get_target_property(lwip_sources ${lwip_lib} SOURCES)
+    set(isn_src ${lwip_sources})
+    list(FILTER isn_src INCLUDE REGEX "/tcp_isn_default[.]c$")
+    list(LENGTH isn_src isn_count)
+    if(NOT isn_count EQUAL 1)
+        message(FATAL_ERROR "Review the TCP ISN hook for this ESP-IDF revision")
+    endif()
+    list(REMOVE_ITEM lwip_sources "${isn_src}")
+    set_property(TARGET ${lwip_lib} PROPERTY SOURCES "${lwip_sources}")
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/main/lwip_isn.c" TARGET_DIRECTORY ${lwip_lib}
+        PROPERTIES INCLUDE_DIRECTORIES "${lwip_dir}/lwip/src;${lwip_dir}/lwip/contrib/addons")
+    target_sources(${lwip_lib} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/main/lwip_isn.c")
+endif()
+
 if(CONFIG_CHIPCELL_ETHERNET)
     idf_component_get_property(eth_lib esp_eth COMPONENT_LIB)
     target_compile_definitions(${eth_lib} PRIVATE esp_rom_delay_us=chipcell_eth_delay_us)
