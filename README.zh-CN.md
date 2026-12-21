@@ -6,7 +6,7 @@
 
 **我们把它装进了一颗 ESP32-S31。** 发射 LTE 信号、完成测试卡鉴权、给手机发网页，全由这颗芯片完成。
 
-<p align="center"><a href="docs/figures/chipcell-vivo-s17t.jpg"><img src="docs/figures/chipcell-vivo-s17t.jpg" width="640" alt="ESP32-S31 开发板与 vivo S17t 同框，手机状态栏显示 4G，浏览器已打开 ChipCell 网页"></a></p>
+<p align="center"><a href="docs/figures/chipcell-vivo-s17t.jpg"><img src="docs/figures/chipcell-vivo-s17t.jpg" width="640" alt="ESP32-S31 开发板与 vivo S17t 同框，手机状态栏显示 4G，浏览器显示 Welcome to ChipCell."></a></p>
 
 **vivo S17t · LTE B41 · 中心频率 2500 MHz · 带宽 5 MHz · TDD**<br>
 手机关闭 Wi-Fi，板子未接网线。vivo 自带浏览器通过 LTE 从 `http://172.16.0.1/` 加载了 [166 字节的网页](docs/results.zh-CN.md)。[查看手机原始截图](docs/figures/vivo-s17t-lte.png)

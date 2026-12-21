@@ -6,7 +6,7 @@
 
 **We fit it on a single ESP32-S31.** The same chip transmits the LTE signal, authenticates the test SIM and serves the page.
 
-<p align="center"><a href="docs/figures/chipcell-vivo-s17t.jpg"><img src="docs/figures/chipcell-vivo-s17t.jpg" width="640" alt="ESP32-S31 development board beside a vivo S17t showing 4G and the ChipCell page in its browser"></a></p>
+<p align="center"><a href="docs/figures/chipcell-vivo-s17t.jpg"><img src="docs/figures/chipcell-vivo-s17t.jpg" width="640" alt="ESP32-S31 development board beside a vivo S17t showing 4G and the browser greeting “Welcome to ChipCell.”"></a></p>
 
 **vivo S17t · LTE Band 41 · 2500 MHz · 5 MHz TDD**<br>
 With Wi-Fi off and the Ethernet cable unplugged, the phone’s built-in browser loaded the [166-byte page](docs/results.md) over LTE from `http://172.16.0.1/`. [View the original phone screenshot](docs/figures/vivo-s17t-lte.png)
