@@ -9,6 +9,7 @@ The next milestone is a second person reproducing the phone demo from a clean ch
 - [x] Run an LTE TDD cell on one ESP32-S31 at 2500 MHz, 5 MHz, 25 RB.
 - [x] Register a vivo S17t with a physical lab USIM and assign an IPv4 address.
 - [x] Serve a local page to that phone over LTE. In one 60-second test, 12 GET requests returned the expected body.
+- [x] [Display the page in the vivo browser](docs/figures/vivo-s17t-lte.png) with Wi-Fi off. Verify the LTE route and the board's HTTP counter in the same run.
 - [x] Forward phone traffic over Ethernet in an experimental build. Seven of eight 4 KiB transfers completed. One timed out.
 
 See [measurements and limitations](docs/results.md) for the conditions of each run.
@@ -16,7 +17,6 @@ See [measurements and limitations](docs/results.md) for the conditions of each r
 ## Next · make the demo reproducible
 
 - [ ] **First run.** From a clean checkout on a second board, verify automatic reference search, calibration and broadcast, protected registration and the exact page body. Record the board variant, SDK revision and build options.
-- [ ] **Browser.** Capture an actual browser load over mobile data with Wi-Fi off. Check the route and board GET counter. Publish only the page and address, with no subscriber or handset identifiers.
 - [ ] **Repeatability.** Try ten cold starts. Report calibration successes, registrations, successful first GETs and elapsed time for each stage. Include failed runs.
 - [ ] **Continuity.** Investigate the [first missed GET at 237 s and the subsequent lockup reset report](docs/results.md). Repeat the 10-minute run with a local request every 10 seconds. Verify all 60 responses, phone service and final playback counters.
 

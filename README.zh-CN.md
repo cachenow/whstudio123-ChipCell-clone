@@ -2,15 +2,13 @@
 
 [English](README.md) · **简体中文**
 
+<a href="docs/figures/vivo-s17t-lte.png"><img src="docs/figures/vivo-s17t-lte.png" align="right" width="200" alt="vivo S17t 通过 4G 打开 Welcome to ChipCell 网页的实机截图"></a>
+
 **如果只想让一部普通手机连上 4G、打开一个网页，一座 LTE 基站究竟能做多小？**
 
 **我们把它装进了一颗 ESP32-S31。** 发射 LTE 信号、完成测试卡鉴权、给手机发网页，全由这颗芯片完成。
 
-关闭手机的 Wi-Fi 和开发板的以太网后，一部 vivo S17t 接入了这个小区，从 `http://172.16.0.1/` 取回了 [166 字节的 HTML](docs/results.zh-CN.md)。网页上只有两句话。
-
-> **Welcome to ChipCell.**
->
-> This page came over LTE from one ESP32-S31.
+截图来自 vivo S17t 自带浏览器。关闭手机 Wi-Fi 和开发板以太网后，手机通过 4G 打开了 `http://172.16.0.1/`，整个[网页只有 166 字节](docs/results.zh-CN.md)。
 
 ## 主要贡献
 
@@ -20,6 +18,8 @@
 本地演示一次服务一部手机，默认只提供本地网页。手机提示“无法访问互联网”属正常现象。[长时间测试](docs/results.zh-CN.md)中，手机在约四分钟后掉网。
 
 [快速上手](docs/getting-started.zh-CN.md) · [测试卡写卡](docs/usim.zh-CN.md) · [修改参数](docs/settings.zh-CN.md) · [实测结果](docs/results.zh-CN.md) · [路线图](ROADMAP.zh-CN.md)
+
+<br clear="right">
 
 **请合理使用无线电频谱资源。** 我们在受控的射频屏蔽环境中完成了手机接入实验。请遵守所在地的无线电管理法律法规，取得所需许可，避免干扰其他无线电用户。**烧写、上电或复位后均可能自动发射，即使尚未配置测试卡。** 仅在获准且射频隔离的实验环境中使用，打开屏蔽箱前请先断电。
 

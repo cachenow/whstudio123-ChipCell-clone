@@ -4,6 +4,22 @@
 
 A complete response on the handset demonstrates end-to-end delivery. A playback counter measures local timing. Offline replay checks only the injected inputs. The runs below used different builds and should be evaluated separately.
 
+## Browser demonstration and repeat runs
+
+We flashed the N16R16 package from `3b66c11` with the [documented command](getting-started.md), retaining the provisioned test subscriber. The bootloader, partition table and application all passed write verification. Tests used one vivo S17t in an RF-shielded setup, 5 MHz TDD on B41 at 2500 MHz, with Wi-Fi and Ethernet off.
+
+[Original ADB screenshot · vivo S17t, 1260 × 2800](figures/vivo-s17t-lte.png). The stock browser shows the page title after loading. The phone routed `172.16.0.1` over `ccmni0` from `172.16.0.2`. The board measured a fresh 2330 MHz reference, applied +10,000 Hz and reported the following milestones. Times are relative to the first `on_air` message and include the serial reporting interval.
+
+| Elapsed | Observed on the board |
+| --- | --- |
+| 1.6 s | Connection request |
+| 3.2 s | Authentication succeeded |
+| 4.0 s | Registration and bearer ready |
+| 5.4 s | First HTTP GET received |
+| 60.0 s | 12,000/12,000 half-frames played, one GET, zero HTTP timeouts, one bearer restoration and RF off |
+
+**Results varied across starts.** In the preceding browser run the phone registered, but the page failed to load. The board reported five HTTP timeouts and no completed GET request headers. A separate command-line repeat returned the expected body for 2/8 ordinary GETs and 0/4 split GETs. The last split requests ran into the end of the broadcast window. In a power-on run the phone received one complete page, then lost service about ten seconds after the first connected sample. JTAG later reported reset cause 26. The successful screenshot demonstrates one page load.
+
 ## Ten-minute continuity check · failed
 
 Firmware `27a01b4`, ESP32-S31 N16R16, 320 MHz, B41 at 2500 MHz, 5 MHz, vivo S17t with a physical test USIM. The phone was locked, LTE only, in the shielded setup. Wi-Fi and Ethernet were off. UL diagnostics and holdover were enabled. A fresh measurement at 2330 MHz gave a +11,800 Hz correction. **The phone was monitored for 600 seconds. The board did not confirm playback completion.**
@@ -37,7 +53,7 @@ adb shell 'ip -4 route get 172.16.0.1'
 adb shell 'printf "GET / HTTP/1.1\r\nHost: 172.16.0.1\r\nConnection: close\r\n\r\n" | timeout 8 nc -n -w 4 -W 5 172.16.0.1 80'
 ```
 
-The phone returned the following response. A browser screenshot is still pending.
+The phone returned the following response.
 
 ```http
 HTTP/1.0 200 OK
