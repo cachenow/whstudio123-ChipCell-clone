@@ -90,14 +90,13 @@ Separate shielded tests with each phone, **ESP32-S31 at 320 MHz · Band 41 · 25
 
 | Test | Measurement | Result |
 | --- | --- | --- |
-| vivo S17t · download speed | 8 downlink PRBs, 4 KiB test body, two 60 s runs | 207/207 responses verified at **7,023 B/s** combined body goodput. |
+| vivo S17t · local HTTP download | 8 downlink PRBs, 4 KiB test body, two 60 s runs | **56.2 kbps (7,023 B/s)** of HTTP body data across both runs. All 207 responses verified. |
 | vivo S17t · default page | 55-byte GET, 660-byte body | **99.70%** verified. Median **280 ms**, P95 **328 ms**. |
 | vivo S17t · longer requests | 505-byte GET, same page | **98.33%** verified. Median **510 ms**, P95 **573 ms**. |
 | vivo S17t · 10 min of continuous requests | Short GETs followed by longer GETs | **99.30%** verified overall. All 582 phone samples showed LTE data service. No board reset was observed. The longest gap between complete responses was **23.68 s**. Delivery resumed without intervention. |
 | iPhone 16 · Safari | First GET after broadcast started | Registered at **7.6 s**. The board received the GET at **14.0 s**, including time for user input. A private tab displayed the page and logo. |
-| Experimental Ethernet forwarding | 4 KiB downloads from a wired PC, two 60 s runs | 7/8 verified at **489 B/s** body goodput including the timeout. |
 
-Each request for the default page opened a fresh TCP connection. Latency covers verified responses only. The 4 KiB download and Ethernet forwarding tests ran separately.
+Each request for the default page opened a fresh TCP connection. Latency covers verified responses only. The 4 KiB download test used a separate firmware build.
 
 [Speed Up and Stability](docs/performance.md) · [Earlier measurements and test methods](docs/results.md) · [Roadmap](ROADMAP.md)
 
