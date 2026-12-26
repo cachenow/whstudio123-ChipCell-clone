@@ -1,3 +1,5 @@
+> 镜像自 [whstudio123/ChipCell](https://github.com/whstudio123/ChipCell)，原仓库更新由 GitHub Actions 自动同步。
+
 # <img src="docs/figures/chipcell.png" width="64" height="64" align="middle" alt=""> ChipCell
 
 **English** · [简体中文](README.zh-CN.md)
